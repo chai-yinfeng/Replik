@@ -20,6 +20,7 @@ import copy
 import json
 import shutil
 import subprocess
+import sys
 import tomllib
 import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
@@ -1031,29 +1032,11 @@ def write_checklist(path, sample, rows, meas, screens):
 
 
 def write_pdf(path, sample, screens):
-    from PIL import Image
-    from reportlab.lib.pagesizes import A4
-    from reportlab.pdfgen import canvas
+    # 兜底 PDF 只依赖行图,实现在 experiments/p0/make_pdf.py(也可单独运行)
+    sys.path.insert(0, str(F.P0))
+    import make_pdf
 
-    W, H = A4
-    margin = 24
-    c = canvas.Canvas(str(path), pagesize=A4)
-    c.setTitle(f"{sample} fallback")
-    y = H - margin
-    for s in screens:
-        img = F.DATA / "lines" / s["png"]
-        w, h = Image.open(img).size
-        dw = W - 2 * margin
-        dh = dw * h / w
-        if y - dh < margin:
-            c.showPage()
-            y = H - margin
-        # 原图像素原样嵌入(PNG 无损),只在页面上按宽度缩放显示
-        c.drawImage(str(img), margin, y - dh, width=dw, height=dh)
-        c.setFont("Helvetica", 7)
-        c.drawString(margin, y - dh - 8, f"{s['png']}  {s['start']:.1f}s")
-        y -= dh + 14
-    c.save()
+    make_pdf.make_pdf(sample, path)
 
 
 def mini_score(Ms, path):

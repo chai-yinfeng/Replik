@@ -37,7 +37,7 @@ uv run --script experiments/p0/fusion/verify.py data/gt/A.musicxml A
 | `score.mscz` | MuseScore CLI 由 `score.musicxml` 转出 |
 | `check-N.png` | 由 `score.mscz` 渲染的页面,用来确认标记在 MuseScore 里保留 |
 | `checklist.md` | 按小节顺序的校对清单(小节号、行图、类型、原因、建议),开头是分类统计 |
-| `fallback.pdf` | 逐行图按顺序排进 A4 纵向页面(原图无损嵌入) |
+| `fallback.pdf` | 兜底谱:按系统裁好的行图排成 A4(由 `../make_pdf.py` 生成,也可单独运行) |
 | `fusion.json` | 逐小节置信度、标记、自动修正、八度段、屏与小节的对应(评测与 verify 用) |
 | `score_noblank.musicxml` | 不做置空的对照版,只给评测用 |
 
