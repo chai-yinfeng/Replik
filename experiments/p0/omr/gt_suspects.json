@@ -1,0 +1,16 @@
+{
+  "note": "Measures where the hand-copied ground truth likely differs in pitch from the video score. Source: both AMT models in experiments/p0/amt/RESULTS.md agree on a 1-2 semitone difference there. 'checked' = compared with the video image by eye. Used only for the secondary 'excluding suspects' metrics; data/gt is never modified. A m19 (also flagged by AMT) was checked and left out: the video prints F4/Ab4 as the GT has it, and both OMR engines read F4.",
+  "A": [
+    {"measure": 34, "gt": "G3/Ab3", "video": "Ab3/Bb3 (per AMT)", "checked": false},
+    {"measure": 38, "gt": "F5", "video": "G5", "checked": true}
+  ],
+  "B": [
+    {"measure": 1, "gt": "C5", "video": "D5 (per AMT)", "checked": false},
+    {"measure": 30, "gt": "C4 (LH half, beat 3)", "video": "Bb3", "checked": true},
+    {"measure": 32, "gt": "F5 (LH, beat 4)", "video": "Eb5", "checked": true},
+    {"measure": 34, "gt": "Bb4 (RH chord beat 3) / C4 (LH beat 4)", "video": "LH D4 (checked); RH cluster ambiguous by eye: homr and AMT read B4, copisteria reads A4", "checked": true},
+    {"measure": 52, "gt": "F2/F3", "video": "G2/G3", "checked": true},
+    {"measure": 58, "gt": "Eb4 x2", "video": "E4 (per AMT)", "checked": false},
+    {"measure": 64, "gt": "B4/Eb5", "video": "C#5/A4 (per AMT)", "checked": false}
+  ]
+}
