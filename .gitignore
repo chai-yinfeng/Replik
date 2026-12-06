@@ -1,0 +1,22 @@
+# 本地数据:视频、抽帧、谱面、样本清单,永不入库
+data/
+
+# 媒体与谱面文件
+*.mscz
+*.mp4
+*.mkv
+*.webm
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# macOS
+.DS_Store

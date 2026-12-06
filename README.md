@@ -1,0 +1,25 @@
+# Replik
+
+本地扒谱工具。把曲谱同步视频里的谱面(以及音频)转成可编辑的乐谱。仅本人学习使用,不传播产出的谱面。
+
+名字由来:Replik,复制品;借用 ヨルシカ 专辑《盗作》的概念。
+
+## 两个场景
+
+- **场景一:视频已有谱面(主体)。** 画面里就是印刷体谱面,目标是用 OMR + AI 加速手抄,产出可编辑谱(MusicXML 等)。原谱可能用 Dorico/Sibelius/Finale 制作,MuseScore 表达不了的记谱要能降级处理。
+- **场景二:只有音频。** 听音频生成谱,难度从独奏钢琴 → 小编制(乐队、弦乐四重奏)→ 管弦乐(终极形态)。
+
+## 当前状态
+
+调研完成,尚未写代码;下一步是可行性实测(见 [roadmap](docs/roadmap.md) 的 P0)。
+
+## 文档索引
+
+- [docs/roadmap.md](docs/roadmap.md):目的、调研结论摘要、范围、设计推论、管线草案、阶段划分、未决问题
+- [docs/research/omr-video.md](docs/research/omr-video.md):场景一,开源 OMR、视频抽帧工具、VLM 读谱能力、格式
+- [docs/research/amt-audio.md](docs/research/amt-audio.md):场景二,开源 audio→MIDI、音源分离、MIDI→谱面、端到端 audio→score
+- [docs/research/commercial.md](docs/research/commercial.md):商业/闭源产品的公开技术线索、可借鉴清单、版权提示
+
+## 版权提示(知情用,不构成法律意见)
+
+在售乐谱通常叠了多层权利(原作、编曲、部分法域的版式权)。从视频提取他人在售的编曲谱面属于复制;个人学习使用在多数法域风险较低但各地规定不同(如德国对乐谱私人复制有特别限制),一旦分发风险明显上升。下载视频本身还可能违反平台条款。工具设计上倾向默认只在本地处理、不内建分享。详见 [docs/research/commercial.md](docs/research/commercial.md) 第五节。
