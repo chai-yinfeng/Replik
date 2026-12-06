@@ -7,7 +7,7 @@
 ## 两个场景
 
 - **场景一:视频已有谱面(主体)。** 画面里就是印刷体谱面,目标是用 OMR + AI 加速手抄,产出可编辑谱(MusicXML 等)。原谱可能用 Dorico/Sibelius/Finale 制作,MuseScore 表达不了的记谱要能降级处理。
-- **场景二:只有音频。** 听音频生成谱,难度从独奏钢琴 → 小编制(乐队、弦乐四重奏)→ 管弦乐(终极形态)。
+- **场景二:只有音频(已推后)。** 听音频生成谱,难度从独奏钢琴 → 小编制(乐队、弦乐四重奏)→ 管弦乐(终极形态)。
 
 ## 当前状态
 
@@ -15,7 +15,7 @@
 
 ## 文档索引
 
-- [docs/roadmap.md](docs/roadmap.md):目的、调研结论摘要、范围、设计推论、管线草案、阶段划分、未决问题
+- [docs/roadmap.md](docs/roadmap.md):目的、调研结论摘要、范围、设计要点、场景一管线、阶段划分、技术栈、未决问题
 - [docs/research/omr-video.md](docs/research/omr-video.md):场景一,开源 OMR、视频抽帧工具、VLM 读谱能力、格式
 - [docs/research/amt-audio.md](docs/research/amt-audio.md):场景二,开源 audio→MIDI、音源分离、MIDI→谱面、端到端 audio→score
 - [docs/research/commercial.md](docs/research/commercial.md):商业/闭源产品的公开技术线索、可借鉴清单、版权提示
