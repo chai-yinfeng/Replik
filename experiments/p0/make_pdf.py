@@ -15,7 +15,8 @@
    加线音符、指法等谱外内容并入最近的系统;一张图有多个系统时在两者之间最空的一行切开。
 2. 首屏系统上方不相连的文字块作为标题块,放在第一页顶部居中;其余与系统相距较远的墨迹(水印等)丢弃。
 3. 转灰度,背景按众数灰度线性拉到纯白;不锐化、不重采样,像素原样无损嵌入。
-4. A4 竖版,系统统一缩放到版心宽度;按墨迹边界算间距,每页尽量放满,页内余量均分到间距(有上限),
+4. A4 竖版,全曲一个缩放比例(谱表大小一致),各系统谱线左端对齐,"最左谱外内容到最右墨迹"刚好占满版心宽,
+   右边缘允许不齐;按墨迹边界算间距,每页尽量放满,页内余量均分到间距(有上限),
    最后一页用前面各页的间距,不拉伸;页脚居中页码。
 """
 
@@ -56,24 +57,34 @@ def true_runs(mask):
 def find_systems(gray):
     """在灰度图里找系统。返回 [{top, bottom, space, staves:[[5 条线的 y]], x0, x1}],自上而下。
 
-    谱线 = 墨迹占行宽 > 30% 的细行(粗的深色带如键盘不算);等距的 5 条为一个谱表;
+    谱线 = 墨迹占行宽 > 30% 的细行(与符杠连成的稍厚段取墨迹最多的一行;很厚的深色带如键盘不算);
+    等距的 5 条为一个谱表(重叠的候选取谱线更长的);
     相邻谱表之间有一列几乎全黑(小节线)则属于同一系统。
     """
     h, w = gray.shape
     ink = gray < 128
     frac = ink.mean(axis=1)
-    lines = [((a + b) / 2, b - a + 1) for a, b in true_runs(frac > 0.3)]
     max_thick = max(4, h // 200)
-    thin = [y for y, t in lines if t <= max_thick]
-    staves, i = [], 0
-    while i + 5 <= len(thin):
-        ys = thin[i:i + 5]
+    thin = []
+    for a, b in true_runs(frac > 0.3):
+        if b - a + 1 <= max_thick:
+            thin.append(((a + b) / 2, frac[a:b + 1].max()))
+        elif b - a + 1 <= 3 * max_thick:  # 谱线与紧贴的符杠连成一段:取墨迹最多的一行
+            thin.append((a + float(np.argmax(frac[a:b + 1])), frac[a:b + 1].max()))
+    # 候选:连续 5 条等距细行;按 5 条里最短一条的长度从高到低取,互不重叠
+    # (长符杠、成排加线也可能凑成等距的几条,但比真谱线短)
+    cand = []
+    for i in range(len(thin) - 4):
+        ys = [y for y, _ in thin[i:i + 5]]
         g = np.diff(ys)
         if g.min() >= 4 and g.max() <= h / 10 and g.max() - g.min() <= max(2, 0.2 * np.median(g)):
+            cand.append((min(f for _, f in thin[i:i + 5]), i, ys))
+    staves, used = [], set()
+    for _, i, ys in sorted(cand, key=lambda c: -c[0]):
+        if used.isdisjoint(range(i, i + 5)):
             staves.append(ys)
-            i += 5
-        else:
-            i += 1
+            used.update(range(i, i + 5))
+    staves.sort()
     dark = gray < 160
     systems = []
     for st in staves:
@@ -188,7 +199,7 @@ def cut_image(gray, first):
             continue
         img = _crop(gray, r0, r1, cb[0], cb[1], pad)
         blocks.append(dict(img=img, ink_top=pad, ink_bottom=pad + r1 - r0, space=s["space"],
-                           staff_h_px=4 * s["space"], rows=(r0, r1)))
+                           staff_h_px=4 * s["space"], rows=(r0, r1), staff_x=s["x0"] - cb[0] + pad))
     tblock = None
     if title:
         cb = _bbox_cols(ink, title[0], title[1])
@@ -220,18 +231,19 @@ def collect(sample):
 def layout(blocks, title, page_w, page_h):
     """返回 (pages, 每页系统数, 各满页的间距)。pages = [[(block, x, y_top, w, h)]],单位 pt,y 从页顶向下。"""
     W = page_w - 2 * PAGE_MARGIN
-    widths = np.array([b["img"].shape[1] for b in blocks])
-    med = float(np.median(widths))
+    # 全曲一个缩放比例:各系统谱线左端对齐到同一竖线,"最左的谱外内容 .. 最右的墨迹"整体刚好等于版心宽
+    left = max(b["staff_x"] for b in blocks)
+    right = max(b["img"].shape[1] - b["staff_x"] for b in blocks)
+    scale = W / (left + right)
     for b in blocks:
-        w = b["img"].shape[1]
-        # 统一缩放到版心宽;明显短的系统(< 80% 中位宽,如半行)按中位宽的比例,不拉伸
-        b["scale"] = W / (w if w >= 0.8 * med else med)
-        b["ink_h"] = (b["ink_bottom"] - b["ink_top"]) * b["scale"]
+        b["scale"] = scale
+        b["x"] = PAGE_MARGIN + (left - b["staff_x"]) * scale
+        b["ink_h"] = (b["ink_bottom"] - b["ink_top"]) * scale
     top0 = PAGE_MARGIN
     avail_bottom = page_h - PAGE_MARGIN - FOOTER
     pages, y = [], top0
     if title is not None:
-        ts = min(float(np.median([b["scale"] for b in blocks])), W / title["img"].shape[1])
+        ts = min(scale, W / title["img"].shape[1])
         title["scale"] = ts
         title["ink_h"] = (title["ink_bottom"] - title["ink_top"]) * ts
         y = top0 + title["ink_h"] + TITLE_GAP
@@ -264,7 +276,7 @@ def layout(blocks, title, page_w, page_h):
             items.append((t, (page_w - tw) / 2, top0 - t["ink_top"] * t["scale"], tw, th))
         for b in g:
             w, h = b["img"].shape[1] * b["scale"], b["img"].shape[0] * b["scale"]
-            items.append((b, PAGE_MARGIN, yy - b["ink_top"] * b["scale"], w, h))
+            items.append((b, b["x"], yy - b["ink_top"] * b["scale"], w, h))
             yy += b["ink_h"] + gap
         pages.append(items)
     return pages, [len(g) for _, g in groups], gaps
@@ -296,11 +308,18 @@ def make_pdf(sample, out, debug=False):
         c.showPage()
     c.save()
     staff_mm = [b["staff_h_px"] * b["scale"] / MM for b in blocks]
-    dpi = [72 / b["scale"] for b in blocks]
+    rights = [b["x"] + b["img"].shape[1] * b["scale"] for b in blocks]
+    # 决定缩放比例的系统(左侧谱外内容最宽、谱线右侧最长)及其超出中位数的量,便于发现异常宽的行
+    lefts = [b["staff_x"] for b in blocks]
+    spans = [b["img"].shape[1] - b["staff_x"] for b in blocks]
+    kl, kr = int(np.argmax(lefts)), int(np.argmax(spans))
     return dict(systems=len(blocks), pages=len(pages), per_page=per_page, title=title is not None,
                 staff_mm=(round(min(staff_mm), 2), round(max(staff_mm), 2)),
-                dpi=(round(min(dpi)), round(max(dpi))),
-                gap_mm=(round(min(gaps) / MM, 1), round(max(gaps) / MM, 1)) if gaps else None)
+                dpi=round(72 / blocks[0]["scale"]),
+                gap_mm=(round(min(gaps) / MM, 1), round(max(gaps) / MM, 1)) if gaps else None,
+                right_ragged_mm=round((max(rights) - min(rights)) / MM, 1),
+                widest_left=(blocks[kl]["src"], int(lefts[kl] - np.median(lefts))),
+                widest_right=(blocks[kr]["src"], int(spans[kr] - np.median(spans))))
 
 
 def main():
