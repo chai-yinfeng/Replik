@@ -54,6 +54,22 @@ def true_runs(mask):
     return list(zip(starts.tolist(), ends.tolist()))
 
 
+def line_level(gray):
+    """谱线灰度:各行 30% 分位灰度的最小值(谱线占行宽 > 30%,谱线所在行的 30% 分位就是谱线的灰度)。"""
+    return int(np.percentile(gray, 30, axis=1).min())
+
+
+def ink_threshold(gray):
+    """墨迹阈值(灰度低于它算墨迹)。背景 bg = 亮部(>= 128)众数,谱线灰度 L 见 line_level。
+    深色谱线(L < 64)沿用 128;浅灰或发虚的谱线取 L 与 bg 的中点。"""
+    lvl = line_level(gray)
+    if lvl < 64:
+        return 128
+    hist = np.bincount(gray.ravel(), minlength=256)
+    bg = int(np.argmax(hist[128:])) + 128
+    return (lvl + bg) / 2
+
+
 def find_systems(gray):
     """在灰度图里找系统。返回 [{top, bottom, space, staves:[[5 条线的 y]], x0, x1}],自上而下。
 
@@ -62,7 +78,7 @@ def find_systems(gray):
     相邻谱表之间有一列几乎全黑(小节线)则属于同一系统。
     """
     h, w = gray.shape
-    ink = gray < 128
+    ink = gray < ink_threshold(gray)
     frac = ink.mean(axis=1)
     max_thick = max(4, h // 200)
     thin = []
