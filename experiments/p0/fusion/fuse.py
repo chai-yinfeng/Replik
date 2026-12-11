@@ -96,6 +96,8 @@ class Meas:
         self.cop_i = None
         self.struct = False
         self.conf = None
+        self.pickup = None     # 弱起小节的实际长度(四分音符),只可能是首小节
+        self.label = None      # 印在谱上的小节号(有弱起时弱起为 0,其后与视频一致)
 
 
 # ================================================================ 读入与拼接
@@ -392,6 +394,30 @@ def decide_time(screens, meas):
         eff = M.time_override if isinstance(M.time_override, tuple) else M.time
         M.time_change = eff if eff != prev else None
         prev = eff
+
+
+def detect_pickup(screens, meas):
+    """首小节是否弱起,是则返回其长度(四分音符),否则 None(维持原样)。三条全部满足才算:
+    1. 骨架(homr)首小节最满声部的时值 L > 0,且比(已定的)拍号短;
+    2. 第二小节是满的(最满声部 = 拍号长度),排除普遍读不满的情况;
+    3. copisteria 首小节有音,且所有音都在 L 之内结束(它会用休止把弱起补满,休止不算)。
+    音频不参与:弱起音常与下一小节首拍相连(延音线),录音起点也不一定包含它。
+    """
+    if len(meas) < 2:
+        return None
+    M, N = meas[0], meas[1]
+    cop = screens[M.screen]["cop"]
+    if not cop or M.cop_i is None or not M.heads:
+        return None
+    L = max(max(M.fill.values(), default=Fraction(0)), M.length)
+    if not (0 < L < M.nominal_ctx - TOL):
+        return None
+    if abs(max(N.fill.values(), default=Fraction(0)) - N.nominal_ctx) > TOL:
+        return None
+    cn = [n for n in cop["measures"][M.cop_i]["notes"] if not n["grace"]]
+    if not cn or any(n["onset"] + n["dur"] > L + TOL for n in cn):
+        return None
+    return L
 
 
 # ================================================================ 音频
@@ -870,6 +896,8 @@ def measure_verdicts(screens, meas, sample):
                 reason = f"时值偏差 {fill_err:.0%} 且一致/听到率低"
             if reason is None and M.time_override == "bad":
                 reason = "读数时值无法组成小节"
+            if M.pickup:  # 弱起已由两引擎一致确认;开头的音频对齐不可靠,不按音频置空
+                reason = None
             M.blank = reason
             # 节奏
             r = []
@@ -980,7 +1008,7 @@ def mark_score(screens, meas, segs):
                     rows.append((M.num, png, "可疑音", f"{F.pname(n.midi)}:{n.suspect}", getattr(n, "suggest", "") or "核对"))
             for seg in seg_start.get(M.num, []):
                 last = max(seg["notes"], key=lambda n: (n.meas.num, n.onset))
-                t = f"8{'va' if seg['dir'] > 0 else 'vb'} 段(至第 {last.meas.num} 小节)"
+                t = f"8{'va' if seg['dir'] > 0 else 'vb'} 段(至第 {last.meas.label} 小节)"
                 fixed_txt.append(t)
                 rows.append((M.num, png, "自动修正", f"{t},{len(seg['notes'])} 个音整体移八度", "确认八度线范围"))
             sf = s.get("screen_fix")
@@ -1012,6 +1040,8 @@ def compact(items, k=2):
 # ================================================================ 产物
 
 def write_checklist(path, sample, rows, meas, screens):
+    label = {M.num: M.label for M in meas}
+    rows = [(label[r[0]],) + tuple(r[1:]) for r in rows]
     cnt = Counter(r[2] for r in rows)
     mcnt = defaultdict(set)
     for r in rows:
@@ -1019,8 +1049,10 @@ def write_checklist(path, sample, rows, meas, screens):
     flagged = {r[0] for r in rows}
     lines = [f"# 校对清单:{sample}", "",
              f"共 {len(meas)} 小节、{len(screens)} 屏;有标记的小节 {len(flagged)} 个。",
-             "颜色:蓝 = 自动修正过;红 = 可疑未改;紫 = 置空待手动录入。", "",
-             "| 类型 | 条目 | 涉及小节 |", "|---|---|---|"]
+             "颜色:蓝 = 自动修正过;红 = 可疑未改;紫 = 置空待手动录入。"]
+    if meas and meas[0].pickup:
+        lines.append(f"首小节自动识别为弱起({float(meas[0].pickup):g} 拍),记为第 0 小节,其后小节号与视频一致。")
+    lines += ["", "| 类型 | 条目 | 涉及小节 |", "|---|---|---|"]
     for t in ["置空", "自动修正", "可疑音", "节奏", "结构", "可能漏音", "调号"]:
         if cnt.get(t):
             lines.append(f"| {t} | {cnt[t]} | {len(mcnt[t])} |")
@@ -1140,6 +1172,9 @@ def fuse(sample, do_mscore=True, do_pdf=True):
                 n.el.remove(a)
     compare_cop(screens, meas)
     decide_time(screens, meas)
+    meas[0].pickup = detect_pickup(screens, meas)
+    for M in meas:
+        M.label = M.num - 1 if meas[0].pickup else M.num
     key_context(screens)
     amt = F.load_amt(sample)
     audio_pass(screens, amt)
@@ -1156,7 +1191,9 @@ def fuse(sample, do_mscore=True, do_pdf=True):
     for s in screens:
         for M in s["measures"]:
             m = M.el
-            m.set("number", str(M.num))
+            m.set("number", str(M.label))
+            if M.pickup:
+                m.set("implicit", "yes")
             for a in m.findall("attributes"):
                 if len(a) == 0:
                     m.remove(a)
@@ -1183,7 +1220,7 @@ def fuse(sample, do_mscore=True, do_pdf=True):
     if do_mscore:
         repaired = repair_import(root, screens, out)
         for M, what in repaired:
-            print(f"  第 {M.num} 小节:{what}", flush=True)
+            print(f"  第 {M.label} 小节:{what}", flush=True)
             if M.blank == "读数无法导入 MuseScore":
                 rows = [r for r in rows if r[0] != M.num]
                 rows.append((M.num, screens[M.screen]["png"], "置空", M.blank, "手动录入(见行图)"))
@@ -1193,7 +1230,9 @@ def fuse(sample, do_mscore=True, do_pdf=True):
     write_checklist(out / "checklist.md", sample, rows, meas, screens)
 
     # fusion.json:评测与 verify 用
-    info = dict(sample=sample, cfg=CFG, cross_screen_ties=links, screens=[], measures=[], fixes=[], segments=[])
+    # num = 在谱中的序号(1 起,评测与 verify 按它切片);label = 印出的小节号(有弱起时弱起为 0)
+    info = dict(sample=sample, cfg=CFG, cross_screen_ties=links, screens=[], measures=[], fixes=[], segments=[],
+                pickup=float(meas[0].pickup) if meas and meas[0].pickup else None)
     for s in screens:
         info["screens"].append(dict(name=s["name"], png=s["png"], start=s["start"], end=s["end"],
                                     first=s["measures"][0].num if s["measures"] else None,
@@ -1201,7 +1240,8 @@ def fuse(sample, do_mscore=True, do_pdf=True):
                                     cop_mismatch=s.get("cop_mismatch"), screen_fix=s.get("screen_fix"),
                                     screen_fix_key=s.get("screen_fix_key")))
     for M in meas:
-        info["measures"].append(dict(num=M.num, screen=screens[M.screen]["name"], time=M.time, key=M.key,
+        info["measures"].append(dict(num=M.num, label=M.label, screen=screens[M.screen]["name"], time=M.time,
+                                     key=M.key,
                                      conf=M.conf, blank=M.blank, flags=M.flags,
                                      suspects=[dict(onset=float(n.onset), midi=n.midi, why=n.suspect)
                                                for n in M.heads if n.suspect]))
