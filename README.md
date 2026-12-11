@@ -11,7 +11,7 @@
 
 ## 当前状态
 
-P0 可行性实测完成,路线按用途分两条:PDF 线(演奏用,默认产出,已基本完成)和 MuseScore 线(和声分析用,OMR + 音频交叉校验 + 融合,原型可用,新样本人工校对 10 分钟内完成)。下一步是 MuseScore 线的小改进,再固化成命令行入口加 Claude Code skill,见 [roadmap](docs/roadmap.md)。
+P0 可行性实测完成,路线按用途分两条:PDF 线(演奏用,默认产出,已基本完成)和 MuseScore 线(和声分析用,OMR + 音频交叉校验 + 融合,原型可用,新样本人工校对 10 分钟内完成)。下一步是 MuseScore 线的小改进,再固化成命令行入口加一份通用的 skill 说明(目前在 Claude Code 中使用),见 [roadmap](docs/roadmap.md)。
 
 ## 文档索引
 
