@@ -54,6 +54,9 @@ uv run --script experiments/p0/fusion/verify.py data/gt/A.musicxml A
    **弱起:** 首小节同时满足 (a) homr 最满声部比拍号短、(b) 第二小节是满的、(c) copisteria 首小节的音都在该长度内结束
    (它补的休止不算)时,记为弱起:写成 `<measure number="0" implicit="yes">`,其后小节号与视频一致,不按音频置空
    (开头的音频对齐不可靠)。判不出时维持原样。`fusion.json` 的 `num` 仍是顺序号(评测按它切片),`label` 是印出的号。
+   **速度:** 每行取骨架音与音频匹配上的(拍位, 时间),Theil-Sen 斜率得该行速度(置空小节不用,内点不足的行不算);
+   首个速度取可靠行的中位数,写成第一小节的黑色 `<metronome>` + `<sound tempo>`(x/8 复合拍用附点四分);只有相邻两行同向
+   偏离 > 15% 才在行首另起速度。逐行估计记在 `fusion.json` 的 `tempo`,清单首部注明"由音频估算"。
 3. **copisteria 对齐:** 每屏按小节做 Needleman-Wunsch(沿用 `omr/evaluate.py`),小节内按"同音高、起拍差 ≤ 1/24 拍"
    判一致。小节数不一致时以 homr 为准,未对上的小节及多出小节的邻居标"结构可疑"。
 4. **Transkun 对齐:** 每屏把骨架起拍序列 DTW 到该屏显示时段 ±1s 的 Transkun 起音簇(`amtlib.dtw_times`),
