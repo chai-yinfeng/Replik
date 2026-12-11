@@ -5,8 +5,8 @@
 """兜底 PDF:把 data/lines/<S>/ 的行图按系统裁好,排成可直接演奏的 A4 谱。
 
 用法:
-    uv run --script experiments/p0/make_pdf.py A B C
-    uv run --script experiments/p0/make_pdf.py A -o out.pdf --debug
+    uv run --script experiments/p0/make_pdf.py <sample>...
+    uv run --script experiments/p0/make_pdf.py <sample> -o out.pdf --debug
 
 输入 data/lines/<S>/segments.json 与 NNN.png(不修改它们),默认输出 data/fusion/<S>/fallback.pdf。
 
@@ -340,7 +340,7 @@ def make_pdf(sample, out, debug=False):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("samples", nargs="+", help="样本键,如 A B C")
+    ap.add_argument("samples", nargs="+", help="样本 id(data/samples.toml 的表名)")
     ap.add_argument("-o", "--out", help="输出路径(只给一个样本时可用),默认 data/fusion/<S>/fallback.pdf")
     ap.add_argument("--debug", action="store_true", help="在每个系统下印行图文件名与起始秒数")
     a = ap.parse_args()

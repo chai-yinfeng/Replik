@@ -4,7 +4,7 @@
 # ///
 """粗略探查音轨性质:静音、电平、噪声底、立体声相关、首尾包络。
 
-uv run --script experiments/p0/amt/audio_probe.py [A B C]
+uv run --script experiments/p0/amt/audio_probe.py <sample>...
 """
 import sys
 from pathlib import Path
@@ -45,5 +45,7 @@ def probe(k):
 
 
 if __name__ == "__main__":
-    for k in sys.argv[1:] or ["A", "B", "C"]:
+    if len(sys.argv) < 2:
+        sys.exit("用法:audio_probe.py <sample>...")
+    for k in sys.argv[1:]:
         probe(k)

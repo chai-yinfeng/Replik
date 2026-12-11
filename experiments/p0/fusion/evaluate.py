@@ -3,12 +3,13 @@
 # dependencies = ["numpy", "mido"]
 # ///
 """融合原型评测:homr 单独 / copisteria 单独 / 融合后(含不置空对照)对照 ground truth;
-标记召回与误报、剩余错误分类、自动修正对错、置空小节;C 的标记统计。
+标记召回与误报、剩余错误分类、自动修正对错、置空小节;无 GT 的样本只做标记统计。
 
-    uv run --script experiments/p0/fusion/evaluate.py            # 先跑 fuse.py
+    uv run --script experiments/p0/fusion/evaluate.py <sample>...    # 先跑 fuse.py;有 data/gt/<sample>.musicxml 的对照 GT,其余只做标记统计
 结果打印到 stdout,并写 data/fusion/eval.json。
 口径沿用 experiments/p0/omr/evaluate.py:按屏为评测单元,小节 + 起拍 + 音高(口径一),再加时值(口径二)。
 """
+import argparse
 import json
 from collections import Counter
 
@@ -236,8 +237,8 @@ def run_sample(S):
                 suspect_precision={f"{a}/{b}": v for (a, b), v in sorted(sus.items())}, fp_categories=dict(fp_cats), fp_measures=fp_list, error_measures=per_measure)
 
 
-def c_report():
-    fj = json.loads((F.OUT / "C" / "fusion.json").read_text())
+def c_report(S):
+    fj = json.loads((F.OUT / S / "fusion.json").read_text())
     flags = flag_info(fj)
     cat = Counter(c for v in flags.values() for c in v)
     return dict(measures=len(fj["measures"]), flagged=sum(1 for v in flags.values() if v), per_category=dict(cat),
@@ -247,8 +248,11 @@ def c_report():
 
 
 def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("samples", nargs="+", help="样本 id(data/samples.toml 的表名)")
+    a = ap.parse_args()
     out = {}
-    for S in ("A", "B"):
+    for S in [s for s in a.samples if (F.DATA / "gt" / f"{s}.musicxml").exists()]:
         r = run_sample(S)
         out[S] = r
         print(f"\n===== {S} =====")
@@ -278,10 +282,10 @@ def main():
         print("全部出错小节:")
         for u in r["error_measures"]:
             print("   ", u)
-    if (F.OUT / "C" / "fusion.json").exists():
-        out["C"] = c_report()
-        print("\n===== C =====")
-        print(json.dumps(out["C"], ensure_ascii=False, default=str, indent=1))
+    for S in [s for s in a.samples if not (F.DATA / "gt" / f"{s}.musicxml").exists()]:
+        out[S] = c_report(S)
+        print(f"\n===== {S} =====")
+        print(json.dumps(out[S], ensure_ascii=False, default=str, indent=1))
     (F.OUT / "eval.json").write_text(json.dumps(out, ensure_ascii=False, indent=1, default=str))
 
 

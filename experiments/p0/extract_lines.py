@@ -1,9 +1,9 @@
 """P0 粗糙原型:从"整行切换"式曲谱视频切出逐行谱面图;也支持两个系统半屏交替更新的版式(--layout)。
 
 用法:
-    uv run python experiments/p0/extract_lines.py A C
-    uv run python experiments/p0/extract_lines.py A --fps 4 --diff 0.004
-    uv run python experiments/p0/extract_lines.py E --layout alternate
+    uv run python experiments/p0/extract_lines.py <sample>...
+    uv run python experiments/p0/extract_lines.py <sample> --fps 4 --diff 0.004
+    uv run python experiments/p0/extract_lines.py <sample> --layout alternate
 
 输入 data/videos/{K}.mp4,输出到 data/lines/{K}/:
     NNN.png            每段多帧逐像素 median 合成的谱面图
@@ -434,7 +434,7 @@ def process(key, args):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("keys", nargs="+", help="样本键,如 A B C")
+    p.add_argument("keys", nargs="+", help="样本 id(data/samples.toml 的表名)")
     p.add_argument("--fps", type=float, default=4, help="采样帧率")
     p.add_argument("--diff", type=float, default=0.004, help="相邻帧二值差分比例阈值,低于它视为同一段")
     p.add_argument("--min-len", type=int, default=2, help="稳定段最少采样帧数")

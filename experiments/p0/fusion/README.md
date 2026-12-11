@@ -9,7 +9,7 @@
 - 已有 OMR 输出:`data/omr/{homr,copisteria}/video/<S>/NNN.musicxml`(见 `../omr/README.md`)。
 - 已有转录:`data/amt/transkun/<S>.mid`(见 `../amt/README.md`)。
 - `data/lines/<S>/segments.json`(每屏显示起止秒)与 `NNN.png`(行图)。
-- A、B 的 ground truth:`data/gt/<S>.musicxml`(由用户的 .mscz 用 MuseScore CLI 导出)。
+- 有 GT 的样本:`data/gt/<S>.musicxml`(由用户的 .mscz 用 MuseScore CLI 导出)。
 - MuseScore 4(`/Applications/MuseScore 4.app`),用于 MusicXML → .mscz 与渲染检查。
 - Python 依赖用 PEP 723 内联声明,`uv run --script` 自动安装(numpy、mido、reportlab、pillow)。
   代码复用 `../amt/amtlib.py`、`../amt/gt.py` 与 `../omr/evaluate.py`,未改动它们。
@@ -17,15 +17,15 @@
 ## 运行(在仓库根)
 
 ```sh
-# 1. 融合,产物写到 data/fusion/<S>/(A 约半分钟,C 数分钟,大部分是 MuseScore 调用)
-uv run --script experiments/p0/fusion/fuse.py A B C
+# 1. 融合,产物写到 data/fusion/<S>/(短曲约半分钟,长曲数分钟,大部分是 MuseScore 调用)
+uv run --script experiments/p0/fusion/fuse.py <sample>...
 #    --no-mscore 跳过 .mscz 与渲染;--no-pdf 跳过兜底 PDF
 
-# 2. 评测(A、B 对照 GT;C 只统计),写 data/fusion/eval.json
-uv run --script experiments/p0/fusion/evaluate.py
+# 2. 评测(有 data/gt/<S>.musicxml 的对照 GT,其余只统计),写 data/fusion/eval.json
+uv run --script experiments/p0/fusion/evaluate.py <sample>...
 
 # 3. 用音频检查任意一份 MusicXML(例如在 MuseScore 里改完后导出的)
-uv run --script experiments/p0/fusion/verify.py data/gt/A.musicxml A
+uv run --script experiments/p0/fusion/verify.py <score.musicxml> <sample>
 #    --all 同时逐条列出"没听到"的音;--json out.json 输出明细
 ```
 

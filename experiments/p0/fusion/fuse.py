@@ -5,8 +5,8 @@
 """融合原型:homr(骨架)+ copisteria(分歧检查)+ Transkun(音高校验)-> 带可疑标记的整曲乐谱。
 
 用法:
-    uv run --script experiments/p0/fusion/fuse.py A B C            # 全部产物
-    uv run --script experiments/p0/fusion/fuse.py A --no-mscore    # 只写 MusicXML / 清单 / json
+    uv run --script experiments/p0/fusion/fuse.py <sample>...       # 全部产物
+    uv run --script experiments/p0/fusion/fuse.py <sample> --no-mscore    # 只写 MusicXML / 清单 / json
 
 输入(都在 data/ 下):omr/{homr,copisteria}/video/<S>/NNN.musicxml、amt/transkun/<S>.mid、
 lines/<S>/segments.json 与 NNN.png。
@@ -1368,7 +1368,7 @@ def fuse(sample, do_mscore=True, do_pdf=True):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("samples", nargs="*", default=["A", "B", "C"])
+    ap.add_argument("samples", nargs="+", help="样本 id(data/samples.toml 的表名)")
     ap.add_argument("--no-mscore", action="store_true")
     ap.add_argument("--no-pdf", action="store_true")
     a = ap.parse_args()
