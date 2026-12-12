@@ -58,6 +58,7 @@ CFG = dict(
 )
 
 COLOR = {"fixed": "#0066CC", "suspect": "#E00000", "blank": "#B000B0"}
+TIE_HINT = "可能缺延音线"  # 清单类别:误报多,不在谱面上标记
 NOTE_ORDER = ["grace", "cue", "chord", "pitch", "unpitched", "rest", "duration", "tie", "instrument", "voice",
               "type", "dot", "accidental", "time-modification", "stem", "notehead", "notehead-text", "staff",
               "beam", "notations", "lyric", "play", "listen"]
@@ -82,6 +83,7 @@ class SNote:
         self.audio = None      # "heard" / "semi" / "oct" / "none" / None(不检查)
         self.fix = None        # (kind, orig_midi, new_midi, text)
         self.suspect = None    # 原因文字
+        self.tie_hint = False  # 可能缺延音线(只进清单,不标谱面)
         self.orig_midi = self.midi
 
     @property
@@ -1001,9 +1003,7 @@ def measure_verdicts(screens, meas, sample):
             # 可疑音
             for n in hs:
                 if not n.suspect and not n.fix and n.audio != "heard" and missing_tie(n, s):
-                    n.suspect = "可能缺延音线(前一音同音高、正好在此结束,音频未重新触发)"
-                    n.suggest = "加延音线"
-                    continue
+                    n.tie_hint = True  # 只进清单;另有可疑原因的照常往下判
                 if not n.suspect and not n.fix and n.cop == "agree" and n.audio == "oct":
                     n.suspect = "两引擎一致,但音频只在差八度处有音"
                     n.suggest = f"音频有 {F.pname(n.audio_amt.midi)}"
@@ -1092,6 +1092,9 @@ def mark_score(screens, meas, segs):
                     t = f"存疑 {F.pname(n.midi)}" + (f"({n.suggest})" if getattr(n, "suggest", "") else "")
                     sus_txt.append(t)
                     rows.append((M.num, png, "可疑音", f"{F.pname(n.midi)}:{n.suspect}", getattr(n, "suggest", "") or "核对"))
+                if n.tie_hint:
+                    rows.append((M.num, png, TIE_HINT, f"{F.pname(n.midi)}:前一音同音高、正好在此结束,音频未重新触发",
+                                 "看行图是否有延音线"))
             for seg in seg_start.get(M.num, []):
                 last = max(seg["notes"], key=lambda n: (n.meas.num, n.onset))
                 t = f"8{'va' if seg['dir'] > 0 else 'vb'} 段(至第 {last.meas.label} 小节)"
@@ -1132,10 +1135,12 @@ def write_checklist(path, sample, rows, meas, screens, tempo=()):
     mcnt = defaultdict(set)
     for r in rows:
         mcnt[r[2]].add(r[0])
-    flagged = {r[0] for r in rows}
+    flagged = {r[0] for r in rows if r[2] != TIE_HINT}
     lines = [f"# 校对清单:{sample}", "",
              f"共 {len(meas)} 小节、{len(screens)} 屏;有标记的小节 {len(flagged)} 个。",
              "颜色:蓝 = 自动修正过;红 = 可疑未改;紫 = 置空待手动录入。"]
+    if cnt.get(TIE_HINT):
+        lines.append(f"“{TIE_HINT}”只列在本清单,谱面上不标,也不计入有标记的小节。")
     for k, tm in enumerate(tempo):
         unit = "♩." if tm["unit"] == "dotted-quarter" else "♩"
         where = "" if k == 0 else f"(第 {tm['measure']} 小节起)"
@@ -1149,11 +1154,11 @@ def write_checklist(path, sample, rows, meas, screens, tempo=()):
             lines.append(f"**内容丢失:{s['png']}{where}** homr 输出了 {s['homr_parts']} 个 part,只用了第 1 个,"
                          "请对照行图补录缺的谱表和小节。")
     lines += ["", "| 类型 | 条目 | 涉及小节 |", "|---|---|---|"]
-    for t in ["置空", "自动修正", "可疑音", "节奏", "结构", "可能漏音", "调号"]:
+    for t in ["置空", "自动修正", "可疑音", "节奏", "结构", "可能漏音", "调号", TIE_HINT]:
         if cnt.get(t):
             lines.append(f"| {t} | {cnt[t]} | {len(mcnt[t])} |")
     lines += ["", "| 小节 | 行图 | 类型 | 原因 | 建议 |", "|---|---|---|---|---|"]
-    order = {"置空": 0, "结构": 1, "节奏": 2, "可疑音": 3, "可能漏音": 4, "调号": 5, "自动修正": 6}
+    order = {"置空": 0, "结构": 1, "节奏": 2, "可疑音": 3, "可能漏音": 4, "调号": 5, "自动修正": 6, TIE_HINT: 7}
     for r in sorted(rows, key=lambda r: (r[0], order.get(r[2], 9))):
         lines.append("| " + " | ".join(str(x).replace("|", "/") for x in r) + " |")
     path.write_text("\n".join(lines) + "\n")
@@ -1352,7 +1357,9 @@ def fuse(sample, do_mscore=True, do_pdf=True):
                                      key=M.key,
                                      conf=M.conf, blank=M.blank, flags=M.flags,
                                      suspects=[dict(onset=float(n.onset), midi=n.midi, why=n.suspect)
-                                               for n in M.heads if n.suspect]))
+                                               for n in M.heads if n.suspect],
+                                     tie_hints=[dict(onset=float(n.onset), midi=n.midi)
+                                                for n in M.heads if n.tie_hint]))
         for n in M.heads:
             if n.fix:
                 info["fixes"].append(dict(measure=M.num, onset=float(n.onset), staff=n.staff, kind=n.fix[0],
