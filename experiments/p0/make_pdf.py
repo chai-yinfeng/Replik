@@ -162,9 +162,9 @@ def contrast_lut(gray):
     return np.clip(np.rint(255.0 * x ** g), 0, 255).astype(np.uint8)
 
 
-def remove_frame(gray):
-    """把视频画框类的非谱面区域置白:贯穿全宽的实心深色横带(连同压在上面的水印)、贯穿全高的深色竖线。
-    谱线虽贯穿全宽但很细,小节线、符干不贯穿全高,都不受影响。返回新图(无画框时原样返回)。"""
+def frame_mask(gray):
+    """视频画框类的非谱面区域(要置白的像素):贯穿全宽的实心深色横带(连同附近的浅色水印)、贯穿全高的深色竖线。
+    谱线虽贯穿全宽但很细,小节线、符干不贯穿全高,都不受影响。没有画框时返回 None。extract_lines 也用。"""
     h, w = gray.shape
     dark = gray < CFG["frame_dark"]
     pad = CFG["frame_pad"]
@@ -178,8 +178,8 @@ def remove_frame(gray):
     for a, b in true_runs(dark.mean(axis=0) >= CFG["frame_frac"]):
         cols[max(a - pad, 0):b + pad + 1] = True
     if not rows.any() and not cols.any():
-        return gray
-    out = gray.copy()
+        return None
+    mask = np.zeros((h, w), bool)
     if halo.any():
         k = CFG["halo_keep"]
         deep = np.pad(gray < CFG["halo_light"], k)
@@ -187,11 +187,20 @@ def remove_frame(gray):
         for dy in range(2 * k + 1):
             for dx in range(2 * k + 1):
                 near |= deep[dy:dy + h, dx:dx + w]
-        faint = ~near
-        faint[~halo] = False
-        out[faint] = 255
-    out[rows] = 255
-    out[:, cols] = 255
+        mask |= ~near
+        mask[~halo] = False
+    mask[rows] = True
+    mask[:, cols] = True
+    return mask
+
+
+def remove_frame(gray):
+    """把 frame_mask 的像素置白。返回新图(无画框时原样返回)。"""
+    mask = frame_mask(gray)
+    if mask is None:
+        return gray
+    out = gray.copy()
+    out[mask] = 255
     return out
 
 
@@ -200,12 +209,14 @@ def _bbox_cols(ink, r0, r1):
     return (int(cols[0]), int(cols[-1])) if len(cols) else None
 
 
-def _crop(gray, r0, r1, c0, c1, pad):
-    """裁 [r0..r1]x[c0..c1] 外加 pad 白边;超出原图的部分补白。"""
+def _crop(gray, r0, r1, c0, c1, pad, lim=(0, None)):
+    """裁 [r0..r1]x[c0..c1] 外加 pad 白边;超出原图的部分补白。
+    lim = (首行, 末行):pad 白边不越过它(与相邻系统之间的切线),越过的行补白。"""
     h, w = gray.shape
     R0, R1, C0, C1 = r0 - pad, r1 + pad, c0 - pad, c1 + pad
     out = np.full((R1 - R0 + 1, C1 - C0 + 1), 255, np.uint8)
-    sr0, sr1, sc0, sc1 = max(R0, 0), min(R1, h - 1), max(C0, 0), min(C1, w - 1)
+    lo, hi = lim[0], h - 1 if lim[1] is None else lim[1]
+    sr0, sr1, sc0, sc1 = max(R0, 0, lo), min(R1, h - 1, hi), max(C0, 0), min(C1, w - 1)
     out[sr0 - R0:sr1 - R0 + 1, sc0 - C0:sc1 - C0 + 1] = gray[sr0:sr1 + 1, sc0:sc1 + 1]
     return out
 
@@ -234,7 +245,8 @@ def cut_image(gray, first):
     for s in systems:
         cs = [c for c in clusters if c[0] <= s["bottom"] and c[1] >= s["top"]]
         ext.append([min(c[0] for c in cs), max(c[1] for c in cs)] if cs else [s["top"], s["bottom"]])
-    # 相邻系统落在同一簇:在两者谱线之间墨迹最少的行切开(多个最少取中间)
+    # 相邻系统落在同一簇:在两者谱线之间墨迹最少的行切开(多个最少取中间);lims 记切线,裁切白边不越过它
+    lims = [[0, None] for _ in systems]
     for k in range(len(systems) - 1):
         if ext[k][1] >= systems[k + 1]["top"] or ext[k + 1][0] <= systems[k]["bottom"]:
             a, b = systems[k]["bottom"] + 1, systems[k + 1]["top"] - 1
@@ -243,6 +255,7 @@ def cut_image(gray, first):
             cut = a + int(mins[len(mins) // 2])
             ext[k][1] = min(ext[k][1], cut - 1)
             ext[k + 1][0] = max(ext[k + 1][0], cut + 1)
+            lims[k][1], lims[k + 1][0] = cut, cut
     # 不与任何系统重叠的簇:系统之间的并入较近的一侧;上方/下方的按距离决定并入、标题或丢弃
     title = None
     for c in clusters:
@@ -268,11 +281,11 @@ def cut_image(gray, first):
         ext[k] = [min(ext[k][0], c[0]), max(ext[k][1], c[1])]
     pad = int(round(PAD * space))
     blocks = []
-    for s, (r0, r1) in zip(systems, ext):
+    for s, (r0, r1), lim in zip(systems, ext, lims):
         cb = _bbox_cols(ink, r0, r1)
         if cb is None:
             continue
-        img = _crop(gray, r0, r1, cb[0], cb[1], pad)
+        img = _crop(gray, r0, r1, cb[0], cb[1], pad, lim)
         blocks.append(dict(img=img, ink_top=pad, ink_bottom=pad + r1 - r0, space=s["space"],
                            staff_h_px=4 * s["space"], rows=(r0, r1), staff_x=s["x0"] - cb[0] + pad))
     tblock = None

@@ -18,7 +18,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from make_pdf import find_systems, ink_threshold, line_level, true_runs  # 同目录;五线谱/系统检测与兜底 PDF 共用
+from make_pdf import find_systems, frame_mask, ink_threshold, line_level, true_runs  # 同目录;五线谱/系统检测与兜底 PDF 共用
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "data"
@@ -96,6 +96,16 @@ def crop_panel(img):
     return img[y:y + h, x:x + w], [int(x), int(y), int(w), int(h)]
 
 
+def clear_frame(img):
+    """视频画框(贯穿全宽的深色横带及附近水印、贯穿全高的深色竖线,见 make_pdf.frame_mask)置白。无画框时原样返回。"""
+    mask = frame_mask(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY))
+    if mask is None:
+        return img
+    img = img.copy()
+    img[mask] = 255
+    return img
+
+
 def staff_lines(img):
     """返回疑似五线谱线的行号(行内墨迹占比高)。"""
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
@@ -156,6 +166,7 @@ def process_full(key, args):
         times = [samples[i][0] for i in seg]
         img = median_image(video, times, args.max_frames)
         img, box = crop_panel(img)
+        img = clear_frame(img)
         lines = staff_lines(img)
         if len(lines) < 5:
             continue  # 无谱面(片头片尾、纯黑、纯标题)
@@ -380,6 +391,7 @@ def process_alternate(key, args, geom, bands, times, diffs, cursor, light):
             img = full[y0:y1]
             if not find_systems(gray[y0:y1]):
                 continue
+            img = clear_frame(img)
             lines = staff_lines(img)
             found.append((times[play[0]], img, {
                 "start_s": round(times[play[0]], 2),
