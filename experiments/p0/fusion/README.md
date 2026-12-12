@@ -33,7 +33,7 @@ uv run --script experiments/p0/fusion/verify.py data/gt/A.musicxml A
 
 | 文件 | 内容 |
 |---|---|
-| `score.musicxml` | 融合结果。每个视频行开头强制换行,小节号按 GT 编号,可疑处着色并加谱表文字 |
+| `score.musicxml` | 融合结果。每个视频行开头强制换行,小节号从 1 起(识别为弱起时弱起为第 0 小节),可疑处着色并加谱表文字 |
 | `score.mscz` | MuseScore CLI 由 `score.musicxml` 转出 |
 | `check-N.png` | 由 `score.mscz` 渲染的页面,用来确认标记在 MuseScore 里保留 |
 | `checklist.md` | 按小节顺序的校对清单(小节号、行图、类型、原因、建议),开头是分类统计 |
@@ -51,6 +51,9 @@ uv run --script experiments/p0/fusion/verify.py data/gt/A.musicxml A
 2. **拍号:** copisteria 印出的拍号(非推断)优先;否则两引擎在该小节的内容长度一致且与当前拍号不同时改拍号;
    否则沿用。读数比拍号长的小节临时改成与内容等长的拍号(MuseScore 打开 mscz 时会拒绝"小节不完整"的文件),
    并标节奏可疑。
+   **弱起:** 首小节同时满足 (a) homr 最满声部比拍号短、(b) 第二小节是满的、(c) copisteria 首小节的音都在该长度内结束
+   (它补的休止不算)时,记为弱起:写成 `<measure number="0" implicit="yes">`,其后小节号与视频一致,不按音频置空
+   (开头的音频对齐不可靠)。判不出时维持原样。`fusion.json` 的 `num` 仍是顺序号(评测按它切片),`label` 是印出的号。
 3. **copisteria 对齐:** 每屏按小节做 Needleman-Wunsch(沿用 `omr/evaluate.py`),小节内按"同音高、起拍差 ≤ 1/24 拍"
    判一致。小节数不一致时以 homr 为准,未对上的小节及多出小节的邻居标"结构可疑"。
 4. **Transkun 对齐:** 每屏把骨架起拍序列 DTW 到该屏显示时段 ±1s 的 Transkun 起音簇(`amtlib.dtw_times`),

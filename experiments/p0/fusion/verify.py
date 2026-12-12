@@ -6,7 +6,8 @@
 
     uv run --script experiments/p0/fusion/verify.py <score.musicxml> <样本名> [--json out.json] [--all]
 
-- 小节号按文件里的顺序数(1 起),应与融合产物/ground truth 的编号一致。
+- 小节按文件里的顺序数(1 起,与 fusion.json 的 num 一致);首小节是弱起(implicit)时,打印的小节号减 1,
+  与谱上印出的编号一致(弱起为第 0 小节)。
 - 屏与小节的对应:优先用 data/fusion/<S>/fusion.json(融合时记录),没有则用 data/lines/<S>/measures.json。
 - 每屏把谱面起拍序列 DTW 对齐到该屏显示时间段的 Transkun 音符(复用 amtlib),逐音判定:
   听到 / 差半音(给出音频音高)/ 差八度 / 没听到;再列出音频里多出来、不像 AMT 自身多报的音(可能漏音)。
@@ -15,6 +16,7 @@
 """
 import argparse
 import json
+import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
 
 import fuselib as F
@@ -78,6 +80,12 @@ def verify(path, sample, min_vel=35):
     return items, stats, len(notes)
 
 
+def label_offset(path):
+    """首小节是弱起(implicit="yes")时,印出的小节号比顺序号小 1。"""
+    m = ET.parse(path).getroot().find("part/measure")
+    return 1 if m is not None and m.get("implicit") == "yes" else 0
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("score")
@@ -93,6 +101,7 @@ def main():
             continue
         by_m[it["measure"]].append(it)
     print(f"需要看的小节 {len(by_m)} 个:")
+    off = label_offset(a.score)
     for mnum in sorted(by_m):
         parts = []
         for it in sorted(by_m[mnum], key=lambda x: (x["beat"] is None, x["beat"] or 0)):
@@ -102,7 +111,7 @@ def main():
                 parts.append(f"可能漏音 {it['audio']}({it['t']}s)")
             else:
                 parts.append(f"第 {it['beat']:g} 拍 {it['pitch']} 没听到")
-        print(f"  第 {mnum} 小节 [{by_m[mnum][0]['png']}]:" + ";".join(parts))
+        print(f"  第 {mnum - off} 小节 [{by_m[mnum][0]['png']}]:" + ";".join(parts))
     if a.json:
         with open(a.json, "w") as f:
             json.dump(dict(stats=stats, items=items), f, ensure_ascii=False, indent=1)
