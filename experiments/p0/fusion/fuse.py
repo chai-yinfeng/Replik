@@ -52,6 +52,9 @@ CFG = dict(
     #   或 时值偏差 > blank_fill_err(相对拍号)且置信分 < blank_fill_score
     blank_score=0.35, blank_amt_min=8, blank_amt_ratio=2.5, blank_grace_min=8,
     blank_fill_err=0.5, blank_fill_score=0.6,
+    # 速度:每行至少 tempo_min_pts 个匹配拍位,且 tempo_inlier 比例的点离回归线 <= tempo_resid 秒才算可靠;
+    #   相邻两行同向偏离当前速度 > tempo_change 才写新速度
+    tempo_min_pts=8, tempo_inlier=0.6, tempo_resid=0.15, tempo_change=0.15,
 )
 
 COLOR = {"fixed": "#0066CC", "suspect": "#E00000", "blank": "#B000B0"}
@@ -420,6 +423,84 @@ def detect_pickup(screens, meas):
     return L
 
 
+# ================================================================ 速度
+
+def screen_tempo(s):
+    """一行(屏)的速度:骨架音与音频匹配上的音(谱面拍位 q、音频时间 t),Theil-Sen 斜率 = 秒/四分音符。
+    同一拍位多个音取时间中位数;置空小节不用。可靠条件:>= tempo_min_pts 个拍位,
+    且 >= tempo_inlier 比例的点离回归线不超过 tempo_resid 秒。返回 dict 或 None。"""
+    pts = defaultdict(list)
+    for M in s["measures"]:
+        if M.blank:
+            continue
+        for n in M.heads:
+            if not n.xcont and id(n) in s["matched"]:
+                pts[n.onset_q].append(s["matched"][id(n)].onset)
+    q = np.array(sorted(pts))
+    if len(q) < CFG["tempo_min_pts"]:
+        return None
+    t = np.array([np.median(pts[x]) for x in q])
+    i, j = np.triu_indices(len(q), 1)
+    ok = q[j] - q[i] >= 0.5
+    if not ok.any():
+        return None
+    b = float(np.median((t[j] - t[i])[ok] / (q[j] - q[i])[ok]))
+    if b <= 0:
+        return None
+    a = float(np.median(t - b * q))
+    inl = float(np.mean(np.abs(t - a - b * q) <= CFG["tempo_resid"]))
+    return dict(qbpm=60 / b, n=len(q), inliers=round(inl, 2), ok=inl >= CFG["tempo_inlier"])
+
+
+def estimate_tempo(screens):
+    """逐行估速度。当前段的速度 = 段内可靠行的中位数;相邻两行(可靠的)都比它偏离 > tempo_change 且同向、
+    两行彼此相差 < 10% 时,从前一行行首起新段。最后合并速度相差 <= tempo_change 的相邻段。
+    返回 (lines, marks),marks = [(屏下标, 四分音符速度)],第一段即首个速度。"""
+    lines = [screen_tempo(s) for s in screens]
+    rel = [(i, r["qbpm"]) for i, r in enumerate(lines) if r and r["ok"]]
+    if not rel:
+        return lines, []
+    segs = [[rel[0]]]
+    for k in range(1, len(rel)):
+        (i, v) = rel[k]
+        cur = float(np.median([x for _, x in segs[-1]]))
+        if k + 1 < len(rel):
+            w = rel[k + 1][1]
+            dv, dw = v / cur - 1, w / cur - 1
+            if abs(dv) > CFG["tempo_change"] and abs(dw) > CFG["tempo_change"] and dv * dw > 0 \
+                    and abs(v / w - 1) < 0.1:
+                segs.append([rel[k]])
+                continue
+        segs[-1].append(rel[k])
+    med = lambda seg: float(np.median([x for _, x in seg]))
+    merged = True
+    while merged and len(segs) > 1:
+        merged = False
+        for k in range(len(segs) - 1):
+            if abs(med(segs[k + 1]) / med(segs[k]) - 1) <= CFG["tempo_change"]:
+                segs[k:k + 2] = [segs[k] + segs[k + 1]]
+                merged = True
+                break
+    marks = [(0 if k == 0 else seg[0][0], med(seg)) for k, seg in enumerate(segs)]
+    return lines, marks
+
+
+def tempo_direction(qbpm, time):
+    """速度记号:复合拍(x/8,x 为 3 的倍数且 > 3)用附点四分,其余用四分;<sound tempo> 以四分音符计。"""
+    dotted = time[1] == 8 and time[0] % 3 == 0 and time[0] > 3
+    shown = round(qbpm / 1.5) if dotted else round(qbpm)
+    d = ET.Element("direction", placement="above")
+    mt = ET.SubElement(ET.SubElement(d, "direction-type"), "metronome")
+    ET.SubElement(mt, "beat-unit").text = "quarter"
+    if dotted:
+        ET.SubElement(mt, "beat-unit-dot")
+    ET.SubElement(mt, "per-minute").text = str(shown)
+    ET.SubElement(d, "staff").text = "1"
+    snd = shown * 1.5 if dotted else shown
+    ET.SubElement(d, "sound", tempo=f"{snd:g}")
+    return d, shown, dotted
+
+
 # ================================================================ 音频
 
 def audio_pass(screens, amt, final=False):
@@ -784,7 +865,8 @@ def blank_measure(M):
     for c in list(m):
         if c.tag in ("note", "backup", "forward", "harmony", "figured-bass", "barline"):
             m.remove(c)
-        elif c.tag == "direction" and c.find("direction-type/octave-shift") is None:
+        elif c.tag == "direction" and c.find("direction-type/octave-shift") is None \
+                and c.find("direction-type/metronome") is None:
             m.remove(c)
     dur = str(int(M.nominal_ctx * div))
     if M.time_override:
@@ -1039,7 +1121,7 @@ def compact(items, k=2):
 
 # ================================================================ 产物
 
-def write_checklist(path, sample, rows, meas, screens):
+def write_checklist(path, sample, rows, meas, screens, tempo=()):
     label = {M.num: M.label for M in meas}
     rows = [(label[r[0]],) + tuple(r[1:]) for r in rows]
     cnt = Counter(r[2] for r in rows)
@@ -1050,6 +1132,10 @@ def write_checklist(path, sample, rows, meas, screens):
     lines = [f"# 校对清单:{sample}", "",
              f"共 {len(meas)} 小节、{len(screens)} 屏;有标记的小节 {len(flagged)} 个。",
              "颜色:蓝 = 自动修正过;红 = 可疑未改;紫 = 置空待手动录入。"]
+    for k, tm in enumerate(tempo):
+        unit = "♩." if tm["unit"] == "dotted-quarter" else "♩"
+        where = "" if k == 0 else f"(第 {tm['measure']} 小节起)"
+        lines.append(f"速度 {unit}={tm['per_minute']} 由音频估算{where}。")
     if meas and meas[0].pickup:
         lines.append(f"首小节自动识别为弱起({float(meas[0].pickup):g} 拍),记为第 0 小节,其后小节号与视频一致。")
     lines += ["", "| 类型 | 条目 | 涉及小节 |", "|---|---|---|"]
@@ -1203,6 +1289,14 @@ def fuse(sample, do_mscore=True, do_pdf=True):
                 m.insert(0, ET.Element("print", {"new-system": "yes"}))
             insert_time(M)
     octave_shift_marks(segs)
+    tempo_lines, tempo_marks = estimate_tempo(screens)
+    tempo_info = []
+    for si, qbpm in tempo_marks:
+        M = screens[si]["measures"][0]
+        d, shown, dotted = tempo_direction(qbpm, M.time)
+        insert_after_prelude(M.el, d)
+        tempo_info.append(dict(measure=M.label, screen=screens[si]["name"], per_minute=shown,
+                               unit="dotted-quarter" if dotted else "quarter", quarter_bpm=round(qbpm, 1)))
     rows = mark_score(screens, meas, segs)
     for M in meas:
         for n in M.notes:
@@ -1227,12 +1321,16 @@ def fuse(sample, do_mscore=True, do_pdf=True):
         if repaired:
             clean_ties(part)
             serialize(root, out / "score.musicxml")
-    write_checklist(out / "checklist.md", sample, rows, meas, screens)
+    write_checklist(out / "checklist.md", sample, rows, meas, screens, tempo_info)
 
     # fusion.json:评测与 verify 用
     # num = 在谱中的序号(1 起,评测与 verify 按它切片);label = 印出的小节号(有弱起时弱起为 0)
     info = dict(sample=sample, cfg=CFG, cross_screen_ties=links, screens=[], measures=[], fixes=[], segments=[],
-                pickup=float(meas[0].pickup) if meas and meas[0].pickup else None)
+                pickup=float(meas[0].pickup) if meas and meas[0].pickup else None,
+                tempo=dict(marks=tempo_info,
+                           lines=[dict(screen=s["name"], **({k: (round(v, 1) if k == "qbpm" else v)
+                                                              for k, v in r.items()} if r else {}))
+                                  for s, r in zip(screens, tempo_lines)]))
     for s in screens:
         info["screens"].append(dict(name=s["name"], png=s["png"], start=s["start"], end=s["end"],
                                     first=s["measures"][0].num if s["measures"] else None,
