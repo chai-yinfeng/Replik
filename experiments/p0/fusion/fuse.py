@@ -55,9 +55,12 @@ CFG = dict(
     # 速度:每行至少 tempo_min_pts 个匹配拍位,且 tempo_inlier 比例的点离回归线 <= tempo_resid 秒才算可靠;
     #   相邻两行同向偏离当前速度 > tempo_change 才写新速度
     tempo_min_pts=8, tempo_inlier=0.6, tempo_resid=0.15, tempo_change=0.15,
+    # 一行可靠的都没有时用全曲平均速度:匹配拍位至少 tempo_avg_min 个,四分音符速度在 tempo_avg_range 内才写
+    tempo_avg_min=20, tempo_avg_range=(30, 240),
 )
 
 COLOR = {"fixed": "#0066CC", "suspect": "#E00000", "blank": "#B000B0"}
+TIE_HINT = "可能缺延音线"  # 清单类别:误报多,不在谱面上标记
 NOTE_ORDER = ["grace", "cue", "chord", "pitch", "unpitched", "rest", "duration", "tie", "instrument", "voice",
               "type", "dot", "accidental", "time-modification", "stem", "notehead", "notehead-text", "staff",
               "beam", "notations", "lyric", "play", "listen"]
@@ -82,6 +85,7 @@ class SNote:
         self.audio = None      # "heard" / "semi" / "oct" / "none" / None(不检查)
         self.fix = None        # (kind, orig_midi, new_midi, text)
         self.suspect = None    # 原因文字
+        self.tie_hint = False  # 可能缺延音线(只进清单,不标谱面)
         self.orig_midi = self.midi
 
     @property
@@ -188,7 +192,11 @@ def build(sample):
     meas = []
     for si, s in enumerate(screens):
         hx = ET.parse(F.DATA / "omr" / "homr" / "video" / sample / f"{s['name']}.musicxml").getroot()
-        hms = hx.find("part").findall("measure")
+        hparts = hx.findall("part")
+        hms = hparts[0].findall("measure")
+        s["homr_parts"] = len(hparts)
+        if len(hparts) > 1:
+            print(f"  警告:{s['name']} 屏 homr 输出了 {len(hparts)} 个 part,只用第 1 个,本屏有内容丢失", flush=True)
         homr_time = None
         for t in hx.iter("time"):
             homr_time = (int(t.findtext("beats")), int(t.findtext("beat-type")))
@@ -483,6 +491,29 @@ def estimate_tempo(screens):
                 break
     marks = [(0 if k == 0 else seg[0][0], med(seg)) for k, seg in enumerate(segs)]
     return lines, marks
+
+
+def average_tempo(meas, screens):
+    """全曲平均速度(四分音符/分):首尾两个匹配音之间的拍数 ÷ 它们在音频里的时间差。
+    拍数按拍号累计(弱起按实际长度),不受个别小节时值读错影响;置空小节的音不用。不可用时返回 None。"""
+    pts = defaultdict(list)
+    q0 = Fraction(0)
+    for M in meas:
+        if not M.blank:
+            matched = screens[M.screen]["matched"]
+            for n in M.heads:
+                if not n.xcont and id(n) in matched:
+                    pts[q0 + n.onset].append(matched[id(n)].onset)
+        q0 += M.pickup or M.nominal_ctx
+    if len(pts) < CFG["tempo_avg_min"]:
+        return None
+    a, b = min(pts), max(pts)
+    dt = float(np.median(pts[b]) - np.median(pts[a]))
+    if dt <= 0:
+        return None
+    qbpm = float(b - a) * 60 / dt
+    lo, hi = CFG["tempo_avg_range"]
+    return qbpm if lo <= qbpm <= hi else None
 
 
 def tempo_direction(qbpm, time):
@@ -997,9 +1028,7 @@ def measure_verdicts(screens, meas, sample):
             # 可疑音
             for n in hs:
                 if not n.suspect and not n.fix and n.audio != "heard" and missing_tie(n, s):
-                    n.suspect = "可能缺延音线(前一音同音高、正好在此结束,音频未重新触发)"
-                    n.suggest = "加延音线"
-                    continue
+                    n.tie_hint = True  # 只进清单;另有可疑原因的照常往下判
                 if not n.suspect and not n.fix and n.cop == "agree" and n.audio == "oct":
                     n.suspect = "两引擎一致,但音频只在差八度处有音"
                     n.suggest = f"音频有 {F.pname(n.audio_amt.midi)}"
@@ -1088,6 +1117,9 @@ def mark_score(screens, meas, segs):
                     t = f"存疑 {F.pname(n.midi)}" + (f"({n.suggest})" if getattr(n, "suggest", "") else "")
                     sus_txt.append(t)
                     rows.append((M.num, png, "可疑音", f"{F.pname(n.midi)}:{n.suspect}", getattr(n, "suggest", "") or "核对"))
+                if n.tie_hint:
+                    rows.append((M.num, png, TIE_HINT, f"{F.pname(n.midi)}:前一音同音高、正好在此结束,音频未重新触发",
+                                 "看行图是否有延音线"))
             for seg in seg_start.get(M.num, []):
                 last = max(seg["notes"], key=lambda n: (n.meas.num, n.onset))
                 t = f"8{'va' if seg['dir'] > 0 else 'vb'} 段(至第 {last.meas.label} 小节)"
@@ -1128,22 +1160,30 @@ def write_checklist(path, sample, rows, meas, screens, tempo=()):
     mcnt = defaultdict(set)
     for r in rows:
         mcnt[r[2]].add(r[0])
-    flagged = {r[0] for r in rows}
+    flagged = {r[0] for r in rows if r[2] != TIE_HINT}
     lines = [f"# 校对清单:{sample}", "",
              f"共 {len(meas)} 小节、{len(screens)} 屏;有标记的小节 {len(flagged)} 个。",
              "颜色:蓝 = 自动修正过;红 = 可疑未改;紫 = 置空待手动录入。"]
+    if cnt.get(TIE_HINT):
+        lines.append(f"“{TIE_HINT}”只列在本清单,谱面上不标,也不计入有标记的小节。")
     for k, tm in enumerate(tempo):
         unit = "♩." if tm["unit"] == "dotted-quarter" else "♩"
         where = "" if k == 0 else f"(第 {tm['measure']} 小节起)"
-        lines.append(f"速度 {unit}={tm['per_minute']} 由音频估算{where}。")
+        lines.append(f"速度 {unit}={tm['per_minute']} 由音频估算{where}{'(全曲平均,粗估)' if tm.get('average') else ''}。")
     if meas and meas[0].pickup:
         lines.append(f"首小节自动识别为弱起({float(meas[0].pickup):g} 拍),记为第 0 小节,其后小节号与视频一致。")
+    for s in screens:
+        if s["homr_parts"] > 1:
+            ms = [M.label for M in s["measures"]]
+            where = f"(第 {ms[0]}–{ms[-1]} 小节)" if ms else ""
+            lines.append(f"**内容丢失:{s['png']}{where}** homr 输出了 {s['homr_parts']} 个 part,只用了第 1 个,"
+                         "请对照行图补录缺的谱表和小节。")
     lines += ["", "| 类型 | 条目 | 涉及小节 |", "|---|---|---|"]
-    for t in ["置空", "自动修正", "可疑音", "节奏", "结构", "可能漏音", "调号"]:
+    for t in ["置空", "自动修正", "可疑音", "节奏", "结构", "可能漏音", "调号", TIE_HINT]:
         if cnt.get(t):
             lines.append(f"| {t} | {cnt[t]} | {len(mcnt[t])} |")
     lines += ["", "| 小节 | 行图 | 类型 | 原因 | 建议 |", "|---|---|---|---|---|"]
-    order = {"置空": 0, "结构": 1, "节奏": 2, "可疑音": 3, "可能漏音": 4, "调号": 5, "自动修正": 6}
+    order = {"置空": 0, "结构": 1, "节奏": 2, "可疑音": 3, "可能漏音": 4, "调号": 5, "自动修正": 6, TIE_HINT: 7}
     for r in sorted(rows, key=lambda r: (r[0], order.get(r[2], 9))):
         lines.append("| " + " | ".join(str(x).replace("|", "/") for x in r) + " |")
     path.write_text("\n".join(lines) + "\n")
@@ -1290,13 +1330,17 @@ def fuse(sample, do_mscore=True, do_pdf=True):
             insert_time(M)
     octave_shift_marks(segs)
     tempo_lines, tempo_marks = estimate_tempo(screens)
+    average = None if tempo_marks else average_tempo(meas, screens)
+    if average:
+        tempo_marks = [(0, average)]
     tempo_info = []
     for si, qbpm in tempo_marks:
         M = screens[si]["measures"][0]
         d, shown, dotted = tempo_direction(qbpm, M.time)
         insert_after_prelude(M.el, d)
         tempo_info.append(dict(measure=M.label, screen=screens[si]["name"], per_minute=shown,
-                               unit="dotted-quarter" if dotted else "quarter", quarter_bpm=round(qbpm, 1)))
+                               unit="dotted-quarter" if dotted else "quarter", quarter_bpm=round(qbpm, 1),
+                               **({"average": True} if average else {})))
     rows = mark_score(screens, meas, segs)
     for M in meas:
         for n in M.notes:
@@ -1342,7 +1386,9 @@ def fuse(sample, do_mscore=True, do_pdf=True):
                                      key=M.key,
                                      conf=M.conf, blank=M.blank, flags=M.flags,
                                      suspects=[dict(onset=float(n.onset), midi=n.midi, why=n.suspect)
-                                               for n in M.heads if n.suspect]))
+                                               for n in M.heads if n.suspect],
+                                     tie_hints=[dict(onset=float(n.onset), midi=n.midi)
+                                                for n in M.heads if n.tie_hint]))
         for n in M.heads:
             if n.fix:
                 info["fixes"].append(dict(measure=M.num, onset=float(n.onset), staff=n.staff, kind=n.fix[0],
