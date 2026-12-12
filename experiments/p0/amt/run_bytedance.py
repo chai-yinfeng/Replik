@@ -35,4 +35,6 @@ def main(keys):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:] or ["A", "B", "C"])
+    if len(sys.argv) < 2:
+        sys.exit("用法:run_bytedance.py <sample>...")
+    main(sys.argv[1:])

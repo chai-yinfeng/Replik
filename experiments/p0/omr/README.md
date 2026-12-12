@@ -25,39 +25,39 @@ cd ../vendor/copisteria && ../../envs/copisteria/bin/hf download kobimusic/copis
 
 ## 运行
 
-先在 `data/lines/<S>/measures.json` 记录每屏每个系统的起始小节号(GT 编号;A、B 已人工核对)。
+先在 `data/lines/<S>/measures.json` 记录每屏每个系统的起始小节号(GT 编号,人工核对)。
 
 ```sh
 # 1. 跑引擎:三种输入条件 gt_render / video / video_2x
-uv run --script experiments/p0/omr/run_omr.py --engine homr
-uv run --script experiments/p0/omr/run_omr.py --engine copisteria
+uv run --script experiments/p0/omr/run_omr.py --engine homr --sample <sample>...
+uv run --script experiments/p0/omr/run_omr.py --engine copisteria --sample <sample>...
 
 # 2. 评测脚本自检(GT 对自身应为 100%;删一个小节检验行内对齐)
-uv run --script experiments/p0/omr/evaluate.py --selfcheck
+uv run --script experiments/p0/omr/evaluate.py --sample <sample>... --selfcheck
 
-# 3. A、B 的量化结果
-uv run --script experiments/p0/omr/evaluate.py
+# 3. 有 GT 样本的量化结果
+uv run --script experiments/p0/omr/evaluate.py --sample <sample>...
 
-# 4. C(无 GT):输出行数、小节时值不满/溢出、耗时
-uv run --script experiments/p0/omr/evaluate.py --c-report
+# 4. 无 GT 的样本:输出行数、小节时值不满/溢出、耗时
+uv run --script experiments/p0/omr/evaluate.py --sample <sample> --c-report
 
-# 5. 次要口径:不计 gt_suspects.json 里的 GT 疑似抄错小节(不改 data/gt)
-uv run --script experiments/p0/omr/evaluate.py --exclude-suspects
+# 5. 次要口径:不计本地 data/gt/suspects.json(按样本 id 为键)里的 GT 疑似抄错小节(不改 GT 本身)
+uv run --script experiments/p0/omr/evaluate.py --sample <sample>... --exclude-suspects
 ```
 
-`run_omr.py` 跳过已有输出的图,`--force` 重跑,`--only 001 A-1` 只跑指定图。
+`run_omr.py` 跳过已有输出的图,`--force` 重跑,`--only 001 <sample>-1` 只跑指定图。
 
 ## 输入条件
 
 - `gt_render`:`data/gt/<S>-N.png`(MuseScore 300 dpi 整页渲染),RGBA 压到白底 RGB,整页输入。
-- `video`:`data/lines/<S>/NNN.png` 原图,不裁剪、不拆系统(B 一屏两个系统直接整屏输入)。
+- `video`:`data/lines/<S>/NNN.png` 原图,不裁剪、不拆系统(一屏多个系统也直接整屏输入)。
 - `video_2x`:同上,Lanczos 放大 2 倍。
 
 ## 产物
 
 - `data/omr/<engine>/<cond>/<sample>/`:`NNN.png`(实际输入)、`NNN.musicxml`、`NNN.log`、`timing.json`(每张图一个进程的墙钟耗时,含模型加载);copisteria 另有 `NNN.reading.json`、`NNN.html`(查看器)和检测缓存。
 - `data/omr/eval/results.json`、`details.json`(每个出错小节的漏识/多识音符)、`c_report.json`;`--exclude-suspects` 的结果在 `data/omr/eval/excl_suspects/`。
-- `gt_suspects.json`:GT 与视频谱面不一致的小节(来自 AMT 实测并部分目检),只用于次要口径。
+- 本地 `data/gt/suspects.json`(原 `gt_suspects.json`,已移出仓库):GT 与视频谱面不一致的小节(来自 AMT 实测并部分目检),按样本 id 为键,只用于次要口径。
 
 ## 评测口径(evaluate.py)
 
@@ -66,4 +66,4 @@ uv run --script experiments/p0/omr/evaluate.py --exclude-suspects
 - 小节对齐:每个输出文件对应 GT 一段连续小节;小节数相同则一一对应,否则用 Needleman-Wunsch(音高多重集 Dice 相似度)对齐,并统计"小节数不符单元"。
 - 匹配:同一对齐小节内同音高、起拍差 ≤ 1/24 拍(口径一);口径二再要求时值差 ≤ 1/24 拍。
 - 出错小节:GT 小节有任一音符未匹配,或对齐到它的输出小节有多余音符。
-- C 的时值检查:每小节每个声部的时值和(不计 `print-object="no"` 的补位休止符)与引擎写出的拍号比较。
+- 无 GT 样本的时值检查:每小节每个声部的时值和(不计 `print-object="no"` 的补位休止符)与引擎写出的拍号比较。

@@ -1,9 +1,9 @@
 """P0 粗糙原型:从"整行切换"式曲谱视频切出逐行谱面图;也支持两个系统半屏交替更新的版式(--layout)。
 
 用法:
-    uv run python experiments/p0/extract_lines.py A C
-    uv run python experiments/p0/extract_lines.py A --fps 4 --diff 0.004
-    uv run python experiments/p0/extract_lines.py E --layout alternate
+    uv run python experiments/p0/extract_lines.py <sample>...
+    uv run python experiments/p0/extract_lines.py <sample> --fps 4 --diff 0.004
+    uv run python experiments/p0/extract_lines.py <sample> --layout alternate
 
 输入 data/videos/{K}.mp4,输出到 data/lines/{K}/:
     NNN.png            每段多帧逐像素 median 合成的谱面图
@@ -18,7 +18,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from make_pdf import find_systems, true_runs  # 同目录;五线谱/系统检测与兜底 PDF 共用
+from make_pdf import find_systems, ink_threshold, line_level, true_runs  # 同目录;五线谱/系统检测与兜底 PDF 共用
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "data"
@@ -99,7 +99,7 @@ def crop_panel(img):
 def staff_lines(img):
     """返回疑似五线谱线的行号(行内墨迹占比高)。"""
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-    ink = gray < 128
+    ink = gray < ink_threshold(gray)
     frac = ink.mean(axis=1)
     rows = np.where(frac > 0.4)[0]
     # 合并相邻行(一条线可能 2–3 px 粗)
@@ -151,7 +151,7 @@ def process_full(key, args):
     segs = split_segments(samples, args.diff, args.min_len)
     dt = 1 / args.fps
 
-    kept, meta, prev_bin = [], [], None
+    cands = []
     for seg in segs:
         times = [samples[i][0] for i in seg]
         img = median_image(video, times, args.max_frames)
@@ -159,6 +159,13 @@ def process_full(key, args):
         lines = staff_lines(img)
         if len(lines) < 5:
             continue  # 无谱面(片头片尾、纯黑、纯标题)
+        cands.append((times, img, box, lines, line_level(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY))))
+    # 淡入淡出帧:谱线明显比本视频其余各段浅(浅灰谱线的阈值是自适应的,半透明的谱面也能凑出 5 条线)
+    ref = float(np.median([c[4] for c in cands])) if cands else 0.0
+    kept, meta, prev_bin = [], [], None
+    for times, img, box, lines, lvl in cands:
+        if lvl > ref + 64:
+            continue
         b = binarize_small(img)
         if prev_bin is not None and b.shape == prev_bin.shape and np.mean(b != prev_bin) < args.dup:
             # 与上一段重复:并入上一段
@@ -427,7 +434,7 @@ def process(key, args):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("keys", nargs="+", help="样本键,如 A B C")
+    p.add_argument("keys", nargs="+", help="样本 id(data/samples.toml 的表名)")
     p.add_argument("--fps", type=float, default=4, help="采样帧率")
     p.add_argument("--diff", type=float, default=0.004, help="相邻帧二值差分比例阈值,低于它视为同一段")
     p.add_argument("--min-len", type=int, default=2, help="稳定段最少采样帧数")

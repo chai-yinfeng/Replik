@@ -5,9 +5,10 @@
 """P0 OMR 评测:把引擎输出与 ground truth 在"音乐内容"层面比较。
 
 用法:
-    uv run --script experiments/p0/omr/evaluate.py                 # 所有引擎 × 条件 × 样本
-    uv run --script experiments/p0/omr/evaluate.py --selfcheck     # ground truth 与自身比较,应为 100%
-    uv run --script experiments/p0/omr/evaluate.py --c-report      # 样本 C(无 GT):输出行数、小节时值、耗时
+    uv run --script experiments/p0/omr/evaluate.py --sample <s>...                 # 所有引擎 × 条件
+    uv run --script experiments/p0/omr/evaluate.py --sample <s>... --selfcheck     # ground truth 与自身比较,应为 100%
+    uv run --script experiments/p0/omr/evaluate.py --sample <s> --c-report         # 无 GT 的样本:输出行数、小节时值、耗时
+GT 疑似抄错小节(--exclude-suspects)读本地 data/gt/suspects.json,按样本 id 为键。
 
 口径:
 - 两边都展开为音符事件 (小节, 小节内起拍[四分音符], MIDI 音高, 时值[四分音符])。
@@ -329,7 +330,9 @@ def eval_unit(gt_measures, lo, hi, est_path, detail, exclude=frozenset()):
 
 
 def load_suspects(sample):
-    p = Path(__file__).with_name("gt_suspects.json")
+    p = DATA / "gt" / "suspects.json"
+    if not p.exists():
+        return frozenset()
     return frozenset(x["measure"] for x in json.loads(p.read_text()).get(sample, []))
 
 
@@ -416,9 +419,9 @@ def fmt_table(rows):
     return "\n".join(lines)
 
 
-# ---------------------------------------------------------------- 样本 C(无 GT)
+# ---------------------------------------------------------------- 无 GT 的样本
 
-def c_report(engines, conds, sample="C"):
+def c_report(engines, conds, sample):
     rows = []
     for engine in engines:
         for cond in conds:
@@ -467,18 +470,20 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--engine", nargs="+", default=["homr", "copisteria"])
     ap.add_argument("--cond", nargs="+", default=["gt_render", "video", "video_2x"])
-    ap.add_argument("--sample", nargs="+", default=["A", "B"])
+    ap.add_argument("--sample", nargs="+", required=True, help="样本 id(data/samples.toml 的表名)")
     ap.add_argument("--selfcheck", action="store_true")
     ap.add_argument("--c-report", action="store_true")
     ap.add_argument("--exclude-suspects", action="store_true",
-                    help="不计 gt_suspects.json 里的 GT 疑似抄错小节(次要口径)")
+                    help="不计 data/gt/suspects.json 里的 GT 疑似抄错小节(次要口径)")
     ap.add_argument("--out", default=str(OMR / "eval"))
     a = ap.parse_args()
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
 
     if a.c_report:
-        rows = c_report(a.engine, [c for c in a.cond if c != "gt_render"])
+        if len(a.sample) != 1:
+            ap.error("--c-report 只接受一个 --sample")
+        rows = c_report(a.engine, [c for c in a.cond if c != "gt_render"], a.sample[0])
         (out / "c_report.json").write_text(json.dumps(rows, indent=1, default=str))
         print("| 引擎 | 条件 | 行数 | 有输出 | 失败 | 小节数 | 音符 | 装饰音 | 不满 | 溢出 | 无拍号 | 秒/行 均值(中位) |")
         print("|---|---|---|---|---|---|---|---|---|---|---|---|")

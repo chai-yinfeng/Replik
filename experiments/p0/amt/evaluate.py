@@ -2,9 +2,9 @@
 # requires-python = ">=3.12"
 # dependencies = ["numpy", "mido"]
 # ///
-"""按屏对齐评测 AMT vs ground truth(A、B),并做错误分析与模拟检错实验。
+"""按屏对齐评测 AMT vs ground truth(有 GT 的样本),并做错误分析与模拟检错实验。
 
-uv run --script experiments/p0/amt/evaluate.py [--sim-seeds 20]
+uv run --script experiments/p0/amt/evaluate.py <sample>... [--sim-seeds 20]
 结果打印到 stdout,同时写 data/amt/results.json。
 """
 import argparse
@@ -203,10 +203,11 @@ def simulate(gt_notes, amt, screens, seed, p_shift=0.05, p_del=0.03, tol=MATCH_T
 
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument("samples", nargs="+", help="有 GT 的样本 id(data/samples.toml 的表名)")
     ap.add_argument("--sim-seeds", type=int, default=20)
     args = ap.parse_args()
     res = {}
-    for k in ["A", "B"]:
+    for k in args.samples:
         gt_notes, mstarts, screens = L.load_sample(k)
         print(f"\n===== {k}: GT {len(gt_notes)} 音, {len(screens)} 屏 =====")
         # 健全性:GT 自比

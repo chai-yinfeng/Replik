@@ -1,6 +1,6 @@
 # P0 实验脚本
 
-P0 可行性实测的数据准备。所有输入与产物都在被 ignore 的 `data/` 下,不入库;样本来源见本地 `data/samples.toml`。
+P0 可行性实测的数据准备。所有输入与产物都在被 ignore 的 `data/` 下,不入库;样本来源见本地 `data/samples.toml`。各 RESULTS.md 与路线图里的样本代号(A、B …)与本地样本 id 的对应,见 `data/samples.toml` 各表的 `legacy_id`。
 
 ## 数据准备(手动命令)
 
@@ -25,7 +25,7 @@ MSCORE="/Applications/MuseScore 4.app/Contents/MacOS/mscore"
 把"整行切换"式视频切成逐行谱面图。这是粗糙原型,用来替代 P0 里的手工抽帧。
 
 ```sh
-uv run python experiments/p0/extract_lines.py A C
+uv run python experiments/p0/extract_lines.py <sample>...
 ```
 
 处理流程:
@@ -64,8 +64,8 @@ uv run python experiments/p0/extract_lines.py A C
 兜底 PDF:只依赖 `data/lines/<K>/`,不需要 OMR 和融合。`fusion/fuse.py` 生成 `fallback.pdf` 时也调用它。
 
 ```sh
-uv run --script experiments/p0/make_pdf.py A B C     # 输出 data/fusion/<K>/fallback.pdf
-uv run --script experiments/p0/make_pdf.py A -o out.pdf --debug   # --debug 在每个系统下印行图文件名与秒数
+uv run --script experiments/p0/make_pdf.py <sample>...     # 输出 data/fusion/<K>/fallback.pdf
+uv run --script experiments/p0/make_pdf.py <sample> -o out.pdf --debug   # --debug 在每个系统下印行图文件名与秒数
 ```
 
 - 每张行图按五线谱检测出系统,沿墨迹向外扩展把和弦名、小节号、8va、踏板、指法等并入最近的系统,一张图有多个系统时拆开;

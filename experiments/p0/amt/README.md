@@ -31,35 +31,35 @@ curl -L -o "data/envs/piano_transcription_inference/weights/note_F1=0.9677_pedal
 
 ```sh
 # 1. 转录(CPU),MIDI 写到 data/amt/<engine>/<K>.mid,stdout 打印 "TIME ..." 耗时
-sh experiments/p0/amt/run_transkun.sh A B C
-data/envs/piano_transcription_inference/bin/python -I experiments/p0/amt/run_bytedance.py A B C
+sh experiments/p0/amt/run_transkun.sh <sample>...
+data/envs/piano_transcription_inference/bin/python -I experiments/p0/amt/run_bytedance.py <sample>...
 
 # 2. 音轨性质粗查(静音、电平、立体声相关、尾部包络)
-uv run --script experiments/p0/amt/audio_probe.py
+uv run --script experiments/p0/amt/audio_probe.py <sample>...
 
-# 3. A、B 评测(口径一/二、移调、整曲对照、错误分析、模拟检错),写 data/amt/results.json
-uv run --script experiments/p0/amt/evaluate.py --sim-seeds 20
+# 3. 有 GT 的样本评测(口径一/二、移调、整曲对照、错误分析、模拟检错),写 data/amt/results.json
+uv run --script experiments/p0/amt/evaluate.py <sample>... --sim-seeds 20
 
-# 4. C(无 ground truth):每行音符数分布、两模型一致度、华彩段走向
-uv run --script experiments/p0/amt/c_analysis.py
+# 4. 无 ground truth 的样本:每行音符数分布、两模型一致度、指定行(如华彩段)的音域走向
+uv run --script experiments/p0/amt/c_analysis.py <sample> --lines <行号>...
 ```
 
 ## 输入
 
 - `data/audio/<K>.wav`、`data/lines/<K>/segments.json`(每屏起止时间)、`data/gt/<K>.musicxml`。
-- `data/amt/measures_<K>.json`:每屏对应的 GT 小节范围(看谱面图人工读出;A 的视频小节号从 0 起,
-  GT = 视频标号 + 1;B 一屏两行,记录了两行各自的起始小节号)。
+- `data/amt/measures_<K>.json`:每屏对应的 GT 小节范围(看谱面图人工读出;视频小节号从 0 起时
+  GT = 视频标号 + 1;一屏多行时记录各行的起始小节号)。
 
 ## 文件
 
 - `gt.py`:MusicXML → 实际发声音符(MusicXML 的 `<pitch>` 已是发声音高;合并延音线;装饰音、琶音照常计入;单音震音展开为重复起音)。
 - `amtlib.py`:读 MIDI、按屏多重集比较(口径一)、GT 起拍事件 ↔ AMT 起音簇的 DTW 对齐与贪心音符匹配(口径二)。
-- `evaluate.py`:A、B 全部评测与模拟实验。
-- `c_analysis.py`:C 的统计。
+- `evaluate.py`:有 GT 样本的全部评测与模拟实验。
+- `c_analysis.py`:无 GT 样本的统计。
 - `audio_probe.py`:音轨性质粗查。
 - `run_transkun.sh`、`run_bytedance.py`:转录。
 
 ## 产物
 
-- `data/amt/transkun/{A,B,C}.mid`、`data/amt/bytedance/{A,B,C}.mid`,各自目录下 `log.txt` 有耗时。
-- `data/amt/measures_{A,B}.json`、`data/amt/results.json`。
+- `data/amt/transkun/<K>.mid`、`data/amt/bytedance/<K>.mid`,各自目录下 `log.txt` 有耗时。
+- `data/amt/measures_<K>.json`、`data/amt/results.json`。

@@ -5,8 +5,8 @@
 """P0 OMR 实测:准备三种输入条件并调用 homr / copisteria。
 
 用法:
-    uv run --script experiments/p0/omr/run_omr.py --engine homr --cond video --sample A B C
-    uv run --script experiments/p0/omr/run_omr.py --engine copisteria --cond gt_render --sample A B
+    uv run --script experiments/p0/omr/run_omr.py --engine homr --cond video --sample <sample>...
+    uv run --script experiments/p0/omr/run_omr.py --engine copisteria --cond gt_render --sample <sample>...
 
 引擎装在 data/envs/<engine>/(见 README.md)。每张输入图单独起一个进程,
 记录墙钟耗时(含模型加载)。输出到 data/omr/<engine>/<cond>/<sample>/:
@@ -81,8 +81,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--engine", required=True, choices=["homr", "copisteria"])
     ap.add_argument("--cond", nargs="+", default=CONDS, choices=CONDS)
-    ap.add_argument("--sample", nargs="+", default=["A", "B", "C"])
-    ap.add_argument("--only", nargs="*", help="只跑这些名字(如 001 A-1)")
+    ap.add_argument("--sample", nargs="+", required=True, help="样本 id(data/samples.toml 的表名)")
+    ap.add_argument("--only", nargs="*", help="只跑这些名字(如 001 <sample>-1)")
     ap.add_argument("--timeout", type=int, default=900)
     ap.add_argument("--force", action="store_true")
     a = ap.parse_args()
