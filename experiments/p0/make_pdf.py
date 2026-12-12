@@ -14,10 +14,12 @@
 1. 每张行图用五线谱线检测出系统(大谱表),按墨迹行向外扩展,把和弦名、小节号、8va、踏板、
    加线音符、指法等谱外内容并入最近的系统;一张图有多个系统时在两者之间最空的一行切开。
 2. 首屏系统上方不相连的文字块作为标题块,放在第一页顶部居中;其余与系统相距较远的墨迹(水印等)丢弃。
-3. 转灰度,背景按众数灰度线性拉到纯白;不锐化、不重采样,像素原样无损嵌入。
-4. A4 竖版,全曲一个缩放比例(谱表大小一致),各系统谱线左端对齐,"最左谱外内容到最右墨迹"刚好占满版心宽,
+3. 转灰度,背景按众数灰度线性拉到纯白;谱线偏灰(浅色或发虚)的行图再做单调的灰度曲线(gamma),
+   把谱线灰度压到接近黑、纯白不变、抗锯齿过渡保留。不二值化、不锐化、不重采样,像素无损嵌入。
+4. A4,全曲一个缩放比例(谱表大小一致),各系统谱线左端对齐,"最左谱外内容到最右墨迹"刚好占满版心宽,
    右边缘允许不齐;按墨迹边界算间距,每页尽量放满,页内余量均分到间距(有上限),
    最后一页用前面各页的间距,不拉伸;页脚居中页码。
+   方向默认自动:竖版下谱表高度(中位数)低于 CFG["landscape_below_mm"] 时整份改用横版,其余规则不变。
 """
 
 import argparse
@@ -39,6 +41,11 @@ TITLE_GAP = 8 * MM         # 标题块与第一个系统的间距
 ATTACH_GAP = 2.5           # 墨迹行间空白 < 2.5 个 staff space 视为相连
 FAR_ATTACH = 6             # 不相连的墨迹块离系统 <= 6 个 staff space 仍并入(非首屏的上方、所有屏的下方)
 PAD = 1.0                  # 裁切四周白边(staff space)
+
+CFG = dict(
+    landscape_below_mm=5.5,  # auto:竖版谱表高度(中位数)低于它则改横版
+    line_target=40,          # 对比度:谱线灰度比它浅时,用 gamma 曲线把谱线灰度映射到它(0 黑 .. 255 白)
+)
 
 
 # ---------------------------------------------------------------- 系统检测(extract_lines 也用)
@@ -134,6 +141,17 @@ def whiten(gray):
         return gray
     out = gray.astype(np.float32) * (255.0 / bg)
     return np.clip(np.rint(out), 0, 255).astype(np.uint8)
+
+
+def contrast_lut(gray):
+    """对比度曲线(256 项查找表)。谱线灰度 L(line_level)<= line_target 时为恒等;
+    否则 v -> 255 * (v/255)^g,g 使 L 映射到 line_target:0 与 255 不动,单调、平滑。"""
+    lvl, t = line_level(gray), CFG["line_target"]
+    x = np.arange(256) / 255.0
+    if lvl <= t:
+        return np.arange(256, dtype=np.uint8)
+    g = np.log(t / 255.0) / np.log(lvl / 255.0)
+    return np.clip(np.rint(255.0 * x ** g), 0, 255).astype(np.uint8)
 
 
 def _bbox_cols(ink, r0, r1):
@@ -234,6 +252,9 @@ def collect(sample):
         name = f"{s['index']:03d}.png"
         gray = whiten(np.asarray(Image.open(d / name).convert("L")))
         bs, t = cut_image(gray, first=(n == 0))
+        lut = contrast_lut(gray)
+        for b in bs + ([t] if t is not None else []):
+            b["img"] = lut[b["img"]]
         if t is not None and title is None:
             title = t
         for b in bs:
@@ -298,20 +319,28 @@ def layout(blocks, title, page_w, page_h):
     return pages, [len(g) for _, g in groups], gaps
 
 
-def make_pdf(sample, out, debug=False):
-    """生成兜底 PDF,返回统计 dict。fuse.py 的 write_pdf 也调用这里。"""
-    from reportlab.lib.pagesizes import A4
+def make_pdf(sample, out, debug=False, orientation="auto"):
+    """生成兜底 PDF,返回统计 dict。fuse.py 的 write_pdf 也调用这里。
+    orientation:portrait / landscape / auto(竖版谱表高度中位数 < CFG["landscape_below_mm"] 则横版)。"""
+    from reportlab.lib.pagesizes import A4, landscape
     from reportlab.lib.utils import ImageReader
     from reportlab.pdfgen import canvas
 
     blocks, title = collect(sample)
     if not blocks:
         raise SystemExit(f"{sample}: 行图里没有检测到系统")
-    page_w, page_h = A4
+    pagesize = A4
+    if orientation == "landscape":
+        pagesize = landscape(A4)
+    elif orientation == "auto":
+        layout(blocks, title, *A4)
+        if np.median([b["staff_h_px"] * b["scale"] / MM for b in blocks]) < CFG["landscape_below_mm"]:
+            pagesize = landscape(A4)
+    page_w, page_h = pagesize
     pages, per_page, gaps = layout(blocks, title, page_w, page_h)
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    c = canvas.Canvas(str(out), pagesize=A4)
+    c = canvas.Canvas(str(out), pagesize=pagesize)
     c.setTitle(f"{sample} fallback")
     for pn, items in enumerate(pages, 1):
         for b, x, ytop, w, h in items:
@@ -329,7 +358,7 @@ def make_pdf(sample, out, debug=False):
     lefts = [b["staff_x"] for b in blocks]
     spans = [b["img"].shape[1] - b["staff_x"] for b in blocks]
     kl, kr = int(np.argmax(lefts)), int(np.argmax(spans))
-    return dict(systems=len(blocks), pages=len(pages), per_page=per_page, title=title is not None,
+    return dict(orientation="landscape" if page_w > page_h else "portrait", systems=len(blocks), pages=len(pages), per_page=per_page, title=title is not None,
                 staff_mm=(round(min(staff_mm), 2), round(max(staff_mm), 2)),
                 dpi=round(72 / blocks[0]["scale"]),
                 gap_mm=(round(min(gaps) / MM, 1), round(max(gaps) / MM, 1)) if gaps else None,
@@ -343,12 +372,14 @@ def main():
     ap.add_argument("samples", nargs="+", help="样本 id(data/samples.toml 的表名)")
     ap.add_argument("-o", "--out", help="输出路径(只给一个样本时可用),默认 data/fusion/<S>/fallback.pdf")
     ap.add_argument("--debug", action="store_true", help="在每个系统下印行图文件名与起始秒数")
+    ap.add_argument("--orientation", choices=["auto", "portrait", "landscape"], default="auto",
+                    help="纸张方向;auto 在竖版谱表过小时改横版")
     a = ap.parse_args()
     if a.out and len(a.samples) > 1:
         ap.error("-o 只能配一个样本")
     for s in a.samples:
         out = Path(a.out) if a.out else DATA / "fusion" / s / "fallback.pdf"
-        info = make_pdf(s, out, a.debug)
+        info = make_pdf(s, out, a.debug, a.orientation)
         print(s, out, json.dumps(info, ensure_ascii=False))
 
 
