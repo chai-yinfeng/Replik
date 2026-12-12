@@ -45,7 +45,7 @@ uv run --script experiments/p0/fusion/verify.py <score.musicxml> <sample>
 
 ## 规则摘要(fuse.py,阈值都在 `CFG`)
 
-1. **骨架 = homr。** 逐屏输出按顺序拼成整曲;屏首与上下文相同的调号、谱号去掉,拍号统一重新决定;
+1. **骨架 = homr。** 逐屏输出按顺序拼成整曲(某屏仍有多个 part 时只用第 1 个,打印警告并在清单首部写明该屏有内容丢失);屏首与上下文相同的调号、谱号去掉,拍号统一重新决定;
    屏末挂着延音线、下一屏拍 0 同音高的音接上延音线。`<pitch>` 统一改成 step/alter/octave 的顺序,
    不写 `<accidental>`。
 2. **拍号:** copisteria 印出的拍号(非推断)优先;否则两引擎在该小节的内容长度一致且与当前拍号不同时改拍号;

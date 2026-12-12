@@ -45,12 +45,18 @@ uv run --script experiments/p0/omr/evaluate.py --sample <sample> --c-report
 uv run --script experiments/p0/omr/evaluate.py --sample <sample>... --exclude-suspects
 ```
 
+`video` 条件下两个引擎都有输出后(先跑哪个都行),`run_omr.py` 会检查每屏的 homr 结果:输出了多个 part,
+或小节数与 copisteria 不同,且该屏检测到 ≥ 2 个系统(`make_pdf.py` 的系统检测)时,按系统裁开逐个重跑 homr,再按上下顺序接成一个 part。
+只有每个系统都恰好 1 个 part、且合并后的小节数比整屏结果更接近 copisteria(整屏是多 part 的只要求不差)才采用,否则保留整屏结果;
+触发了重跑的屏都会打印小节数和是否采用。整屏原始输出、裁图、各系统输出和记录(`log.json`,处理过的屏不重复跑)在
+`data/omr/homr/video/<S>/systems/`。
+
 `run_omr.py` 跳过已有输出的图,`--force` 重跑,`--only 001 <sample>-1` 只跑指定图。
 
 ## 输入条件
 
 - `gt_render`:`data/gt/<S>-N.png`(MuseScore 300 dpi 整页渲染),RGBA 压到白底 RGB,整页输入。
-- `video`:`data/lines/<S>/NNN.png` 原图,不裁剪、不拆系统(一屏多个系统也直接整屏输入)。
+- `video`:`data/lines/<S>/NNN.png` 原图,不裁剪、不拆系统(一屏多个系统也直接整屏输入;homr 结果可疑时才逐系统重跑,见上)。
 - `video_2x`:同上,Lanczos 放大 2 倍。
 
 ## 产物

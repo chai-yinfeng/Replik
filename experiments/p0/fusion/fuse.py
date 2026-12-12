@@ -188,7 +188,11 @@ def build(sample):
     meas = []
     for si, s in enumerate(screens):
         hx = ET.parse(F.DATA / "omr" / "homr" / "video" / sample / f"{s['name']}.musicxml").getroot()
-        hms = hx.find("part").findall("measure")
+        hparts = hx.findall("part")
+        hms = hparts[0].findall("measure")
+        s["homr_parts"] = len(hparts)
+        if len(hparts) > 1:
+            print(f"  警告:{s['name']} 屏 homr 输出了 {len(hparts)} 个 part,只用第 1 个,本屏有内容丢失", flush=True)
         homr_time = None
         for t in hx.iter("time"):
             homr_time = (int(t.findtext("beats")), int(t.findtext("beat-type")))
@@ -1138,6 +1142,12 @@ def write_checklist(path, sample, rows, meas, screens, tempo=()):
         lines.append(f"速度 {unit}={tm['per_minute']} 由音频估算{where}。")
     if meas and meas[0].pickup:
         lines.append(f"首小节自动识别为弱起({float(meas[0].pickup):g} 拍),记为第 0 小节,其后小节号与视频一致。")
+    for s in screens:
+        if s["homr_parts"] > 1:
+            ms = [M.label for M in s["measures"]]
+            where = f"(第 {ms[0]}–{ms[-1]} 小节)" if ms else ""
+            lines.append(f"**内容丢失:{s['png']}{where}** homr 输出了 {s['homr_parts']} 个 part,只用了第 1 个,"
+                         "请对照行图补录缺的谱表和小节。")
     lines += ["", "| 类型 | 条目 | 涉及小节 |", "|---|---|---|"]
     for t in ["置空", "自动修正", "可疑音", "节奏", "结构", "可能漏音", "调号"]:
         if cnt.get(t):
