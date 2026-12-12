@@ -14,7 +14,8 @@
 1. 每张行图用五线谱线检测出系统(大谱表),按墨迹行向外扩展,把和弦名、小节号、8va、踏板、
    加线音符、指法等谱外内容并入最近的系统;一张图有多个系统时在两者之间最空的一行切开。
 2. 首屏系统上方不相连的文字块作为标题块,放在第一页顶部居中;其余与系统相距较远的墨迹(水印等)丢弃。
-3. 转灰度,背景按众数灰度线性拉到纯白;谱线偏灰(浅色或发虚)的行图再做单调的灰度曲线(gamma),
+3. 转灰度,背景按众数灰度线性拉到纯白;视频画框(贯穿全宽的深色横带及其上的水印、贯穿全高的深色竖线)
+   在检测与裁切前置白;谱线偏灰(浅色或发虚)的行图再做单调的灰度曲线(gamma),
    把谱线灰度压到接近黑、纯白不变、抗锯齿过渡保留。不二值化、不锐化、不重采样,像素无损嵌入。
 4. A4,全曲一个缩放比例(谱表大小一致),各系统谱线左端对齐,"最左谱外内容到最右墨迹"刚好占满版心宽,
    右边缘允许不齐;按墨迹边界算间距,每页尽量放满,页内余量均分到间距(有上限),
@@ -45,6 +46,13 @@ PAD = 1.0                  # 裁切四周白边(staff space)
 CFG = dict(
     landscape_below_mm=5.5,  # auto:竖版谱表高度(中位数)低于它则改横版
     line_target=40,          # 对比度:谱线灰度比它浅时,用 gamma 曲线把谱线灰度映射到它(0 黑 .. 255 白)
+    # 画框(播放器黑边等):深色(< frame_dark)像素占行宽 >= frame_frac 的连续行,厚度 >= frame_band_h × 图高
+    #   或贴着图的上/下边缘(行图裁切后只剩一窄条),是横带;深色像素占列高 >= frame_frac 的列是竖线/竖带。
+    #   二者外扩 frame_pad 像素后当作背景
+    frame_dark=160, frame_frac=0.9, frame_band_h=0.02, frame_pad=2,
+    # 横带两侧 max(横带厚度, halo_h × 图高) 内,浅色(>= halo_light)且离较深像素(< halo_light)超过
+    #   halo_keep 像素的像素也置白:去掉横带附近压在白底上的浅色水印,谱面符号的抗锯齿边缘(紧挨深色笔画)保留
+    halo_light=200, halo_keep=2, halo_h=0.1,
 )
 
 
@@ -154,6 +162,39 @@ def contrast_lut(gray):
     return np.clip(np.rint(255.0 * x ** g), 0, 255).astype(np.uint8)
 
 
+def remove_frame(gray):
+    """把视频画框类的非谱面区域置白:贯穿全宽的实心深色横带(连同压在上面的水印)、贯穿全高的深色竖线。
+    谱线虽贯穿全宽但很细,小节线、符干不贯穿全高,都不受影响。返回新图(无画框时原样返回)。"""
+    h, w = gray.shape
+    dark = gray < CFG["frame_dark"]
+    pad = CFG["frame_pad"]
+    rows, halo = np.zeros(h, bool), np.zeros(h, bool)
+    for a, b in true_runs(dark.mean(axis=1) >= CFG["frame_frac"]):
+        if b - a + 1 >= CFG["frame_band_h"] * h or a == 0 or b == h - 1:
+            rows[max(a - pad, 0):b + pad + 1] = True
+            t = max(b - a + 1, int(CFG["halo_h"] * h))
+            halo[max(a - pad - t, 0):b + pad + t + 1] = True
+    cols = np.zeros(w, bool)
+    for a, b in true_runs(dark.mean(axis=0) >= CFG["frame_frac"]):
+        cols[max(a - pad, 0):b + pad + 1] = True
+    if not rows.any() and not cols.any():
+        return gray
+    out = gray.copy()
+    if halo.any():
+        k = CFG["halo_keep"]
+        deep = np.pad(gray < CFG["halo_light"], k)
+        near = np.zeros_like(gray, bool)
+        for dy in range(2 * k + 1):
+            for dx in range(2 * k + 1):
+                near |= deep[dy:dy + h, dx:dx + w]
+        faint = ~near
+        faint[~halo] = False
+        out[faint] = 255
+    out[rows] = 255
+    out[:, cols] = 255
+    return out
+
+
 def _bbox_cols(ink, r0, r1):
     cols = np.flatnonzero(ink[r0:r1 + 1].sum(axis=0) >= 2)
     return (int(cols[0]), int(cols[-1])) if len(cols) else None
@@ -250,7 +291,7 @@ def collect(sample):
     blocks, title = [], None
     for n, s in enumerate(segs):
         name = f"{s['index']:03d}.png"
-        gray = whiten(np.asarray(Image.open(d / name).convert("L")))
+        gray = remove_frame(whiten(np.asarray(Image.open(d / name).convert("L"))))
         bs, t = cut_image(gray, first=(n == 0))
         lut = contrast_lut(gray)
         for b in bs + ([t] if t is not None else []):
