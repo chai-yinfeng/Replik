@@ -55,6 +55,8 @@ CFG = dict(
     # 速度:每行至少 tempo_min_pts 个匹配拍位,且 tempo_inlier 比例的点离回归线 <= tempo_resid 秒才算可靠;
     #   相邻两行同向偏离当前速度 > tempo_change 才写新速度
     tempo_min_pts=8, tempo_inlier=0.6, tempo_resid=0.15, tempo_change=0.15,
+    # 一行可靠的都没有时用全曲平均速度:匹配拍位至少 tempo_avg_min 个,四分音符速度在 tempo_avg_range 内才写
+    tempo_avg_min=20, tempo_avg_range=(30, 240),
 )
 
 COLOR = {"fixed": "#0066CC", "suspect": "#E00000", "blank": "#B000B0"}
@@ -489,6 +491,29 @@ def estimate_tempo(screens):
                 break
     marks = [(0 if k == 0 else seg[0][0], med(seg)) for k, seg in enumerate(segs)]
     return lines, marks
+
+
+def average_tempo(meas, screens):
+    """全曲平均速度(四分音符/分):首尾两个匹配音之间的拍数 ÷ 它们在音频里的时间差。
+    拍数按拍号累计(弱起按实际长度),不受个别小节时值读错影响;置空小节的音不用。不可用时返回 None。"""
+    pts = defaultdict(list)
+    q0 = Fraction(0)
+    for M in meas:
+        if not M.blank:
+            matched = screens[M.screen]["matched"]
+            for n in M.heads:
+                if not n.xcont and id(n) in matched:
+                    pts[q0 + n.onset].append(matched[id(n)].onset)
+        q0 += M.pickup or M.nominal_ctx
+    if len(pts) < CFG["tempo_avg_min"]:
+        return None
+    a, b = min(pts), max(pts)
+    dt = float(np.median(pts[b]) - np.median(pts[a]))
+    if dt <= 0:
+        return None
+    qbpm = float(b - a) * 60 / dt
+    lo, hi = CFG["tempo_avg_range"]
+    return qbpm if lo <= qbpm <= hi else None
 
 
 def tempo_direction(qbpm, time):
@@ -1144,7 +1169,7 @@ def write_checklist(path, sample, rows, meas, screens, tempo=()):
     for k, tm in enumerate(tempo):
         unit = "♩." if tm["unit"] == "dotted-quarter" else "♩"
         where = "" if k == 0 else f"(第 {tm['measure']} 小节起)"
-        lines.append(f"速度 {unit}={tm['per_minute']} 由音频估算{where}。")
+        lines.append(f"速度 {unit}={tm['per_minute']} 由音频估算{where}{'(全曲平均,粗估)' if tm.get('average') else ''}。")
     if meas and meas[0].pickup:
         lines.append(f"首小节自动识别为弱起({float(meas[0].pickup):g} 拍),记为第 0 小节,其后小节号与视频一致。")
     for s in screens:
@@ -1305,13 +1330,17 @@ def fuse(sample, do_mscore=True, do_pdf=True):
             insert_time(M)
     octave_shift_marks(segs)
     tempo_lines, tempo_marks = estimate_tempo(screens)
+    average = None if tempo_marks else average_tempo(meas, screens)
+    if average:
+        tempo_marks = [(0, average)]
     tempo_info = []
     for si, qbpm in tempo_marks:
         M = screens[si]["measures"][0]
         d, shown, dotted = tempo_direction(qbpm, M.time)
         insert_after_prelude(M.el, d)
         tempo_info.append(dict(measure=M.label, screen=screens[si]["name"], per_minute=shown,
-                               unit="dotted-quarter" if dotted else "quarter", quarter_bpm=round(qbpm, 1)))
+                               unit="dotted-quarter" if dotted else "quarter", quarter_bpm=round(qbpm, 1),
+                               **({"average": True} if average else {})))
     rows = mark_score(screens, meas, segs)
     for M in meas:
         for n in M.notes:

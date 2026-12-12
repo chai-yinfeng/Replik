@@ -57,6 +57,8 @@ uv run --script experiments/p0/fusion/verify.py <score.musicxml> <sample>
    **速度:** 每行取骨架音与音频匹配上的(拍位, 时间),Theil-Sen 斜率得该行速度(置空小节不用,内点不足的行不算);
    首个速度取可靠行的中位数,写成第一小节的黑色 `<metronome>` + `<sound tempo>`(x/8 复合拍用附点四分);只有相邻两行同向
    偏离 > 15% 才在行首另起速度。逐行估计记在 `fusion.json` 的 `tempo`,清单首部注明"由音频估算"。
+   一行可靠的都没有时(如自由速度的曲子),用全曲平均速度 = 首尾匹配音之间的拍数 ÷ 音频时间差,只在曲首写一个,
+   清单注明"全曲平均,粗估";匹配拍位 < 20 个或结果不在 30–240 就不写。
 3. **copisteria 对齐:** 每屏按小节做 Needleman-Wunsch(沿用 `omr/evaluate.py`),小节内按"同音高、起拍差 ≤ 1/24 拍"
    判一致。小节数不一致时以 homr 为准,未对上的小节及多出小节的邻居标"结构可疑"。
 4. **Transkun 对齐:** 每屏把骨架起拍序列 DTW 到该屏显示时段 ±1s 的 Transkun 起音簇(`amtlib.dtw_times`),
