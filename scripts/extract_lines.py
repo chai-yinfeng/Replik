@@ -1,11 +1,14 @@
-"""P0 粗糙原型:从"整行切换"式曲谱视频切出逐行谱面图;也支持两个系统半屏交替更新的版式(--layout)。
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["numpy>=2.5.5", "opencv-python-headless>=5.1.0.95", "pillow>=13.0.0"]
+# ///
+"""从"整行切换"式曲谱视频切出逐行谱面图;也支持两个系统半屏交替更新的版式(--layout)。
 
 用法:
-    uv run python experiments/p0/extract_lines.py <sample>...
-    uv run python experiments/p0/extract_lines.py <sample> --fps 4 --diff 0.004
-    uv run python experiments/p0/extract_lines.py <sample> --layout alternate
+    uv run --script scripts/extract_lines.py <video> -o <out_dir>
+    uv run --script scripts/extract_lines.py <video> -o <out_dir> --layout alternate
 
-输入 data/videos/{K}.mp4,输出到 data/lines/{K}/:
+输出到 <out_dir>/lines/(会先删掉其中上次生成的 NNN.png):
     NNN.png            每段多帧逐像素 median 合成的谱面图
     segments.json      每段起止时间(秒)、采样帧数、裁剪框、估计的五线谱线间距
     contact_sheet.jpg  缩略总览图,便于人工目检
@@ -18,10 +21,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from make_pdf import find_systems, frame_mask, ink_threshold, line_level, true_runs  # 同目录;五线谱/系统检测与兜底 PDF 共用
-
-ROOT = Path(__file__).resolve().parents[2]
-DATA = ROOT / "data"
+from make_pdf import find_systems, frame_mask, ink_threshold, line_level, true_runs  # 同目录;五线谱/系统检测与 make_pdf 共用
 
 SMALL_W = 480  # 差分用的缩小宽度
 
@@ -149,12 +149,10 @@ def contact_sheet(images, out_path, cols=4, thumb_w=480):
     cv2.imwrite(str(out_path), np.vstack(rows), [cv2.IMWRITE_JPEG_QUALITY, 85])
 
 
-def process_full(key, args):
+def process_full(video, out, args):
     """整屏切换版式。"""
-    video = DATA / "videos" / f"{key}.mp4"
-    out = DATA / "lines" / key
     out.mkdir(parents=True, exist_ok=True)
-    for old in out.glob("*.png"):
+    for old in out.glob("[0-9][0-9][0-9]*.png"):
         old.unlink()
 
     samples, _ = sample_frames(video, args.fps)
@@ -199,10 +197,10 @@ def process_full(key, args):
     for m, img in zip(meta, kept):
         cv2.imwrite(str(out / f"{m['index']:03d}.png"), img)
     (out / "segments.json").write_text(json.dumps(
-        {"video": f"{key}.mp4", "sample_fps": args.fps, "segments": meta}, indent=2, ensure_ascii=False))
+        {"video": video.name, "sample_fps": args.fps, "segments": meta}, indent=2, ensure_ascii=False))
     if kept:
         contact_sheet(kept, out / "contact_sheet.jpg")
-    print(f"{key}: {len(samples)} samples, {len(segs)} stable runs, {len(meta)} lines kept")
+    print(f"{video.name}: {len(samples)} samples, {len(segs)} stable runs, {len(meta)} lines kept")
 
 
 # ================================================================ 半屏交替("蛙跳")版式
@@ -344,7 +342,7 @@ def is_alternate(diffs):
     return len(events) >= 4 and single >= 0.7 * len(events), len(events), single
 
 
-def process_alternate(key, args, geom, bands, times, diffs, cursor, light):
+def process_alternate(video, out, args, geom, bands, times, diffs, cursor, light):
     """每个系统区域按"换内容"切成时段;时段内光标在其上的采样 = 演奏中,其余 = 等待中。
 
     谱线水平范围内用等待帧 median(没有光标),范围外用演奏帧 median(等待时两侧有 Next 标签);
@@ -352,10 +350,8 @@ def process_alternate(key, args, geom, bands, times, diffs, cursor, light):
     没有等待帧的系统只用演奏帧 median(光标逐像素停留时间短,median 可去掉)。
     没有光标经过或没有五线谱的时段(标题页、谱面结束后的画面)丢弃。
     """
-    video = DATA / "videos" / f"{key}.mp4"
-    out = DATA / "lines" / key
     out.mkdir(parents=True, exist_ok=True)
-    for old in out.glob("*.png"):
+    for old in out.glob("[0-9][0-9][0-9]*.png"):
         old.unlink()
     dt = 1 / args.fps
     w = geom["shape"][1]
@@ -414,18 +410,17 @@ def process_alternate(key, args, geom, bands, times, diffs, cursor, light):
     for m, img in zip(meta, kept):
         cv2.imwrite(str(out / f"{m['index']:03d}.png"), img)
     (out / "segments.json").write_text(json.dumps(
-        {"video": f"{key}.mp4", "sample_fps": args.fps, "layout": "alternate", "segments": meta},
+        {"video": video.name, "sample_fps": args.fps, "layout": "alternate", "segments": meta},
         indent=2, ensure_ascii=False))
     if kept:
         contact_sheet(kept, out / "contact_sheet.jpg")
     resid = sum(1 for m in meta if m["colored_px"] > 0)
-    print(f"{key}: alternate, {len(times)} samples, {len(bands)} bands, {len(meta)} systems kept, "
+    print(f"{video.name}: alternate, {len(times)} samples, {len(bands)} bands, {len(meta)} systems kept, "
           f"{resid} with colored pixels left")
 
 
-def process(key, args):
+def process(video, out, args):
     layout = args.layout
-    video = DATA / "videos" / f"{key}.mp4"
     if layout != "full":
         geom = probe_geometry(video)
         bands = system_bands(geom) if geom else []
@@ -436,17 +431,18 @@ def process(key, args):
             times, diffs, cursor, light = sample_bands(video, args.fps, bands, xs)
             if layout == "auto":
                 alt, n_ev, n_single = is_alternate(diffs)
-                print(f"{key}: {len(bands)} systems per screen, {n_ev} change events, {n_single} single-band")
+                print(f"{video.name}: {len(bands)} systems per screen, {n_ev} change events, {n_single} single-band")
                 layout = "alternate" if alt else "full"
             if layout == "alternate":
-                process_alternate(key, args, geom, bands, times, diffs, cursor, light)
+                process_alternate(video, out, args, geom, bands, times, diffs, cursor, light)
                 return
-    process_full(key, args)
+    process_full(video, out, args)
 
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("keys", nargs="+", help="样本 id(data/samples.toml 的表名)")
+    p.add_argument("video", type=Path, help="视频文件")
+    p.add_argument("-o", "--out", type=Path, required=True, help="输出目录;行图写到其下的 lines/")
     p.add_argument("--fps", type=float, default=4, help="采样帧率")
     p.add_argument("--diff", type=float, default=0.004, help="相邻帧二值差分比例阈值,低于它视为同一段")
     p.add_argument("--min-len", type=int, default=2, help="稳定段最少采样帧数")
@@ -455,8 +451,9 @@ def main():
     p.add_argument("--layout", choices=["auto", "full", "alternate"], default="auto",
                    help="版式:整屏切换 full、两个系统半屏交替 alternate;auto 自动判别")
     args = p.parse_args()
-    for k in args.keys:
-        process(k, args)
+    if not cv2.VideoCapture(str(args.video)).isOpened():
+        p.error(f"打不开视频:{args.video}")
+    process(args.video, args.out / "lines", args)
 
 
 if __name__ == "__main__":
