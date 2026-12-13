@@ -6,6 +6,12 @@ data/
 *.mp4
 *.mkv
 *.webm
+*.musicxml
+*.mid
+*.wav
+*.pdf
+*.png
+*.jpg
 
 # Python
 .venv/

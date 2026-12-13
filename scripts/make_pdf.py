@@ -2,13 +2,13 @@
 # requires-python = ">=3.11"
 # dependencies = ["numpy", "pillow", "reportlab"]
 # ///
-"""兜底 PDF:把 data/lines/<S>/ 的行图按系统裁好,排成可直接演奏的 A4 谱。
+"""把 extract_lines.py 切出的行图按系统裁好,排成可直接演奏的 A4 谱。
 
 用法:
-    uv run --script experiments/p0/make_pdf.py <sample>...
-    uv run --script experiments/p0/make_pdf.py <sample> -o out.pdf --debug
+    uv run --script scripts/make_pdf.py <lines_dir> -o score.pdf
+    uv run --script scripts/make_pdf.py <lines_dir> -o score.pdf --debug
 
-输入 data/lines/<S>/segments.json 与 NNN.png(不修改它们),默认输出 data/fusion/<S>/fallback.pdf。
+输入 <lines_dir>/segments.json 与 NNN.png(不修改它们)。
 
 处理:
 1. 每张行图用五线谱线检测出系统(大谱表),按墨迹行向外扩展,把和弦名、小节号、8va、踏板、
@@ -29,9 +29,6 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image
-
-ROOT = Path(__file__).resolve().parents[2]
-DATA = ROOT / "data"
 
 MM = 72 / 25.4
 PAGE_MARGIN = 12 * MM      # 页边距
@@ -297,14 +294,13 @@ def cut_image(gray, first):
     return blocks, tblock
 
 
-def collect(sample):
-    """读 data/lines/<S>/,返回 (系统块列表, 标题块)。每块附 src(文件名)与 start_s。"""
-    d = DATA / "lines" / sample
-    segs = json.loads((d / "segments.json").read_text())["segments"]
+def collect(lines_dir):
+    """读行图目录,返回 (系统块列表, 标题块)。每块附 src(文件名)与 start_s。"""
+    segs = json.loads((lines_dir / "segments.json").read_text())["segments"]
     blocks, title = [], None
     for n, s in enumerate(segs):
         name = f"{s['index']:03d}.png"
-        gray = remove_frame(whiten(np.asarray(Image.open(d / name).convert("L"))))
+        gray = remove_frame(whiten(np.asarray(Image.open(lines_dir / name).convert("L"))))
         bs, t = cut_image(gray, first=(n == 0))
         lut = contrast_lut(gray)
         for b in bs + ([t] if t is not None else []):
@@ -312,7 +308,7 @@ def collect(sample):
         if t is not None and title is None:
             title = t
         for b in bs:
-            b["src"], b["start_s"] = f"{sample}/{name}", s["start_s"]
+            b["src"], b["start_s"] = name, s["start_s"]
         blocks += bs
     return blocks, title
 
@@ -373,16 +369,16 @@ def layout(blocks, title, page_w, page_h):
     return pages, [len(g) for _, g in groups], gaps
 
 
-def make_pdf(sample, out, debug=False, orientation="auto"):
-    """生成兜底 PDF,返回统计 dict。fuse.py 的 write_pdf 也调用这里。
+def make_pdf(lines_dir, out, debug=False, orientation="auto"):
+    """生成 PDF,返回统计 dict。
     orientation:portrait / landscape / auto(竖版谱表高度中位数 < CFG["landscape_below_mm"] 则横版)。"""
     from reportlab.lib.pagesizes import A4, landscape
     from reportlab.lib.utils import ImageReader
     from reportlab.pdfgen import canvas
 
-    blocks, title = collect(sample)
+    blocks, title = collect(lines_dir)
     if not blocks:
-        raise SystemExit(f"{sample}: 行图里没有检测到系统")
+        raise SystemExit(f"{lines_dir}: 行图里没有检测到系统")
     pagesize = A4
     if orientation == "landscape":
         pagesize = landscape(A4)
@@ -392,10 +388,9 @@ def make_pdf(sample, out, debug=False, orientation="auto"):
             pagesize = landscape(A4)
     page_w, page_h = pagesize
     pages, per_page, gaps = layout(blocks, title, page_w, page_h)
-    out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
     c = canvas.Canvas(str(out), pagesize=pagesize)
-    c.setTitle(f"{sample} fallback")
+    c.setTitle(out.stem)
     for pn, items in enumerate(pages, 1):
         for b, x, ytop, w, h in items:
             c.drawImage(ImageReader(Image.fromarray(b["img"])), x, page_h - ytop - h, width=w, height=h)
@@ -423,18 +418,14 @@ def make_pdf(sample, out, debug=False, orientation="auto"):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("samples", nargs="+", help="样本 id(data/samples.toml 的表名)")
-    ap.add_argument("-o", "--out", help="输出路径(只给一个样本时可用),默认 data/fusion/<S>/fallback.pdf")
+    ap.add_argument("lines_dir", type=Path, help="extract_lines.py 输出的 lines 目录")
+    ap.add_argument("-o", "--out", type=Path, required=True, help="输出 PDF 路径")
     ap.add_argument("--debug", action="store_true", help="在每个系统下印行图文件名与起始秒数")
     ap.add_argument("--orientation", choices=["auto", "portrait", "landscape"], default="auto",
                     help="纸张方向;auto 在竖版谱表过小时改横版")
     a = ap.parse_args()
-    if a.out and len(a.samples) > 1:
-        ap.error("-o 只能配一个样本")
-    for s in a.samples:
-        out = Path(a.out) if a.out else DATA / "fusion" / s / "fallback.pdf"
-        info = make_pdf(s, out, a.debug, a.orientation)
-        print(s, out, json.dumps(info, ensure_ascii=False))
+    info = make_pdf(a.lines_dir, a.out, a.debug, a.orientation)
+    print(a.out, json.dumps(info, ensure_ascii=False))
 
 
 if __name__ == "__main__":
