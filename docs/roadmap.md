@@ -1,6 +1,6 @@
 # Replik roadmap
 
-最后更新 2026-12-13。**路线变更:MuseScore 线的识谱改由 GPT-6.3 Astra 完成,原来的 OMR + 音频融合路线停止投入。** PDF 线不变,仍是默认产出。见第 5–6 节;场景二整体推后。
+最后更新 2026-12-16。**路线变更:MuseScore 线的识谱改由 GPT-6.3 Astra 完成,原来的 OMR + 音频融合路线停止投入。** PDF 线不变,仍是默认产出。见第 5–6 节;场景二整体推后。
 
 ## 1. 目的
 
@@ -108,13 +108,14 @@
 用途:手边没有钢琴时,在 MuseScore 里边听边写和弦。
 
 1. **读谱(GPT-6.3 Astra)**:给它视频链接,它自己下载、抽帧、读谱、写 MusicXML、自检。
-2. **独立核对(脚本)**:`scripts/check_score.py` 输出一份简短的待复核小节列表。
-   - 音频转写(Transkun V2)与谱面全曲对齐后逐音比对,并报出听到率低的小节;
+2. **独立核对(脚本)**:`scripts/check_score.py` 输出一份简短的待复核小节列表。标准和级别见 [references/verification.md](../references/verification.md)。
+   - 音频转写(Transkun V2)与谱面全曲对齐后逐音比对,并报出听到率低的小节;比对前按演奏顺序展开反复记号和跳房子(D.C./D.S. 不展开,只提示);
    - 小节编号;
    - 每小节拍数;
    - MuseScore 能否导入。
-3. **返工**:skill 根据核对结果让模型重看有问题的小节。
-4. **交付**:MusicXML 和待复核小节列表,用户在 MuseScore 里打开修改。
+3. **和声分析(可选)**:模型写 RomanText(`analysis.rntxt`),`scripts/check_analysis.py` 按拼写对照谱面,报"拼写与分析不一致"和强拍上"分析与谱面不符"。分析没有唯一答案,条目只是线索;同音异名音频查不出,这是唯一的自动线索。
+4. **返工**:skill 根据核对结果让模型重看有问题的小节。
+5. **交付**:MusicXML 和待复核小节列表(格式见 verification.md 的交付清单),用户在 MuseScore 里打开修改。
 
 核对有盲区:音频比对只管音高,时值写错但拍数仍对得上时查不出来(见第 8 节)。
 
@@ -163,8 +164,10 @@
 
 目标:把确定性步骤固化成脚本,读谱交给 Astra,用一个 skill 串起来。
 
-- 已完成:仓库根就是 skill(`SKILL.md` + `scripts/` 的切行、出 PDF、核对三个脚本),旧代码移到支线。
-- 待做:用新 skill 从头到尾跑一首新视频,包括核对后的返工。
+- 已完成:仓库根就是 skill(`SKILL.md` + `scripts/` 的切行、出 PDF、核对脚本),旧代码移到支线。
+- 已完成:核对标准(`references/verification.md`,MuseScore 谱按 MV2H 五项组织,另有 PDF、查不出的、交付清单)、记谱规范要点(`references/notation.md`)、可选的和声分析与 `check_analysis.py`、`check_score.py` 展开反复记号。skill 里写的是标准和检查,不规定模型的步骤。
+- 下一步:用户在 Codex 里用 skill 实跑一首新视频,从头到尾,包括核对后的返工和交付清单。
+- 以后可选:同音异名的独立算法(如 ps13),不依赖和声分析也能给拼写线索;D.C./D.S./Coda 展开。
 
 完成标准:
 
