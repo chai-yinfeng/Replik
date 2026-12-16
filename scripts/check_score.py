@@ -10,9 +10,11 @@
 四项检查:
 1. 音频:Transkun 把录音转成音符,与谱面做一次全曲 DTW 对齐,再逐音比对,报差半音、差八度、可能漏音,
    以及听到率低的小节(整段读错谱号之类)。其余没听到的音只计数(低音区、内声部、踏板下转写本来就漏得多)。
-   整体对不上时写"对齐不可靠",不列条目。反复记号不展开。
+   整体对不上时写"对齐不可靠",不列条目。比对前按演奏顺序展开反复记号和跳房子,条目仍报印刷小节号;
+   D.C./D.S. 不展开,遇到时在结果里注明。
 2. 小节号:是否连续。
 3. 拍数:每小节每声部时值之和是否等于拍号。implicit 小节和没有拍号的小节只列出,不算错。
+   临时记号:写了 <accidental> 的音,显示的升降(sharp/flat/natural/双升/双降)是否与 <alter> 一致。
 4. MuseScore 导入:成功时在谱子旁边写同名 .mscz。
 
 输出 review.md 和同名 .json。没跑成的检查写"未检查"和原因。转写结果缓存在输出目录的 transkun-*.mid。
@@ -22,13 +24,14 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from pathlib import Path
 
@@ -70,6 +73,7 @@ class Note:
     midi: int
     grace: bool = False
     arp: bool = False  # 带琶音记号(起音晚于记谱位置)
+    shift: float = 0.0  # 展开反复后,演奏位置减印刷位置(四分音符)
 
 
 def parse_notes(root):
@@ -224,6 +228,35 @@ def check_numbers(measures, add):
         prev = n
 
 
+ACC_ALTER = {"sharp": 1, "flat": -1, "natural": 0, "double-sharp": 2, "sharp-sharp": 2, "flat-flat": -2}
+
+
+def check_accidentals(root, add):
+    """写了 <accidental> 的音,显示的临时记号要和 <alter>(发声音高)一致。其他 accidental 值不查。"""
+    for part in root.findall("part"):
+        div = Fraction(1)
+        for i, m in enumerate(part.findall("measure")):
+            pos, last = Fraction(0), Fraction(0)
+            for el in m:
+                if el.tag == "attributes" and el.find("divisions") is not None:
+                    div = num(el.findtext("divisions"))
+                elif el.tag in ("backup", "forward"):
+                    d = num(el.findtext("duration")) / div
+                    pos += d if el.tag == "forward" else -d
+                elif el.tag == "note":
+                    chord, grace = el.find("chord") is not None, el.find("grace") is not None
+                    onset = last if chord else pos
+                    acc, p = el.findtext("accidental"), el.find("pitch")
+                    if p is not None and acc and acc.strip() in ACC_ALTER:
+                        alter = Fraction(p.findtext("alter") or "0")
+                        if alter != ACC_ALTER[acc.strip()]:
+                            add(i, "临时记号", f"第 {fmt_q(onset + 1)} 拍 {p.findtext('step')}{p.findtext('octave')}:"
+                                            f"临时记号 {acc.strip()},alter {fmt_q(alter)}")
+                    if not chord and not grace:
+                        last = pos
+                        pos += num(el.findtext("duration") or "0") / div
+
+
 def check_durations(measures, add):
     irregular = []
     for i, M in enumerate(measures):
@@ -238,6 +271,87 @@ def check_durations(measures, add):
         elif bad:
             add(i, "拍数", "、".join(f"声部 {v} 共 {fmt_q(x)}" for v, x in bad) + f",拍号应为 {fmt_q(M.nominal)}")
     return irregular
+
+
+# ---------------------------------------------------------------- 反复记号
+
+def ending_numbers(text):
+    """"1, 2" / "1-3" -> {1, 2} / {1, 2, 3}"""
+    out = set()
+    for a, b in re.findall(r"(\d+)(?:\s*-\s*(\d+))?", text or ""):
+        out.update(range(int(a), int(b or a) + 1))
+    return out
+
+
+def play_order(root):
+    """按演奏顺序排列的小节下标(0 起),展开 repeat 和 volta。
+    返回 (顺序, 说明)。说明为空表示没有反复,顺序就是印刷顺序。"""
+    ms = root.find("part").findall("measure")
+    fwd, bwd, ending, cur = set(), {}, {}, None
+    for i, m in enumerate(ms):
+        bars = m.findall("barline")
+        for b in bars:
+            r = b.find("repeat")
+            if r is not None and r.get("direction") == "forward":
+                fwd.add(i)
+            elif r is not None and r.get("direction") == "backward":
+                bwd[i] = int(r.get("times") or 2)
+        ends = [e for b in bars for e in b.findall("ending")]
+        for e in ends:
+            if e.get("type") == "start":
+                cur = ending_numbers(e.get("number"))
+        if cur:
+            ending[i] = cur
+        if any(e.get("type") in ("stop", "discontinue") for e in ends):
+            cur = None
+    notes = []
+    dcds = [s for s in root.iter("sound") if s.get("dacapo") == "yes" or s.get("dalsegno")]
+    words = " ".join(w.text or "" for w in root.iter("words"))
+    if dcds or re.search(r"D\.\s*[CS]\.|Da\s+Capo|Dal\s+Segno", words, re.I):
+        notes.append("未展开 D.C./D.S.,音频比对可能不可靠")
+    if not fwd and not bwd and not ending:
+        return list(range(len(ms))), "".join(notes)
+    order, i, start, passno, in_ending, jumped = [], 0, 0, 1, False, False
+    while i < len(ms):
+        if len(order) > 20 * len(ms):
+            notes.append("反复记号展开不了(循环过多),按印刷顺序比对")
+            return list(range(len(ms))), ";".join(notes)
+        if i in fwd and not jumped:
+            start, passno = i, 1
+        jumped = False
+        nums = ending.get(i)
+        if nums and passno not in nums:
+            i += 1
+            continue
+        if not nums and in_ending:  # 走出最后一个跳房子
+            start, passno = i, 1
+        in_ending = bool(nums)
+        order.append(i)
+        if i in bwd and passno < bwd[i]:
+            passno, i, jumped, in_ending = passno + 1, start, True, False
+            continue
+        if i in bwd:
+            start, passno = i + 1, 1
+        i += 1
+    notes.insert(0, f"按演奏顺序展开反复:{len(ms)} 个小节 → {len(order)} 个")
+    return order, ";".join(notes)
+
+
+def expand(notes, mstarts, order):
+    """按演奏顺序复制音符。返回 (音符, 每个印刷小节第一次演奏的起点)。没有反复时原样返回。"""
+    if order == list(range(len(mstarts) - 1)):
+        return notes, mstarts
+    by_m = {}
+    for n in notes:
+        by_m.setdefault(n.measure - 1, []).append(n)
+    out, first, q = [], {}, 0.0
+    for i in order:
+        shift = q - mstarts[i]
+        first.setdefault(i, q)
+        out += [replace(n, onset_q=n.onset_q + shift, shift=shift) for n in by_m.get(i, [])]
+        q += mstarts[i + 1] - mstarts[i]
+    out.sort(key=lambda n: (n.onset_q, n.midi))
+    return out, [first.get(i, mstarts[i]) for i in range(len(mstarts))]
 
 
 # ---------------------------------------------------------------- 录音转写
@@ -423,8 +537,9 @@ def unexplained(un, notes, times, q2t, exclude):
     return out
 
 
-def check_audio(notes, mstarts, measures, amt, add):
-    """全曲对齐后逐音比对。返回 (统计, 小节下标 -> 秒)。"""
+def check_audio(notes, mstarts, measures, amt, add, order, order_note=""):
+    """按演奏顺序展开反复,全曲对齐后逐音比对。返回 (统计, 小节下标 -> 秒)。"""
+    notes, pstarts = expand(notes, mstarts, order)
     events, clusters = score_events(notes), amt_clusters(amt)
     path = align(events, clusters) if events and clusters else []
     if len(path) < 2:
@@ -434,7 +549,7 @@ def check_audio(notes, mstarts, measures, amt, add):
     m = match(notes, times, amt)
     heard = f"谱面 {len(notes)} 音听到 {len(m) / len(notes):.1%},录音 {len(amt)} 音被匹配 {len(m) / len(amt):.1%}"
     if len(m) < UNRELIABLE * len(notes):
-        raise NotRun(f"对齐不可靠:{heard}")
+        raise NotRun(f"对齐不可靠:{heard}" + (f";{order_note}" if order_note else ""))
     by_measure = {}
     for n in notes:
         by_measure.setdefault(n.measure - 1, []).append(id(n) in m)
@@ -450,14 +565,16 @@ def check_audio(notes, mstarts, measures, amt, add):
         if id(n) in lab:
             kind, a = lab[id(n)]
             stats[kind] += 1
-            beat = n.onset_q - mstarts[n.measure - 1] + 1
+            beat = n.onset_q - n.shift - mstarts[n.measure - 1] + 1
             add(n.measure - 1, "音频", f"第 {fmt_q(beat)} 拍 {pname(n.midi)} {kind}(录音 {pname(a.midi)})", time=a.onset)
     for a in unexplained(un, notes, times, q2t, [a for _, a in lab.values()]):
         near = min(notes, key=lambda n: abs(times[id(n)] - a.onset))
         stats["可能漏音"] += 1
         add(near.measure - 1, "音频", MISSING + pname(a.midi), time=a.onset)
     detail = heard + ";" + "、".join(f"{k} {v}" for k, v in stats.items())
-    return detail, {i: max(q2t(mstarts[i]), 0.0) for i in range(len(measures))}
+    if order_note:
+        detail += ";" + order_note
+    return detail, {i: max(q2t(pstarts[i]), 0.0) for i in range(len(measures))}
 
 
 # ---------------------------------------------------------------- MuseScore 导入
@@ -545,7 +662,9 @@ def main():
     try:
         if not a.audio:
             raise NotRun("没给 --audio")
-        detail, mtime = check_audio(notes, mstarts, measures, transcribe(a.audio, a.out.parent), add)
+        order, order_note = play_order(root)
+        detail, mtime = check_audio(notes, mstarts, measures, transcribe(a.audio, a.out.parent), add,
+                                    order, order_note)
         done("音频", 0, detail)
     except NotRun as e:
         checks["音频"] = {"status": "未检查", "detail": str(e)}
@@ -557,6 +676,10 @@ def main():
     before = len(items)
     irregular = check_durations(measures, add)
     done("拍数", before)
+
+    before = len(items)
+    check_accidentals(root, add)
+    done("临时记号", before)
 
     try:
         before = len(items)
@@ -579,7 +702,7 @@ def main():
 
     md = [f"# 待复核:{a.score.name}", ""]
     md += [f"- {k}:{v['status']}" + (f"({v['detail']})" if v["detail"] else "") for k, v in
-           ((k, checks[k]) for k in ("音频", "小节号", "拍数", "MuseScore"))]
+           ((k, checks[k]) for k in ("音频", "小节号", "拍数", "临时记号", "MuseScore"))]
     md += ["", "拍以四分音符计。音频比对有误报,以画面为准;时值写错但总拍数仍对的查不出来。", ""]
     if review:
         md += ["| 小节 | 时间 | 原因 |", "|---|---|---|"]

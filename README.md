@@ -7,7 +7,9 @@
 ## 两种产出
 
 - **PDF**(演奏用,默认):脚本从视频里切出每一行谱,排成 A4。支持整屏切换和半屏交替两种版式。
-- **MuseScore 谱**(编辑、和声分析用):由 GPT-6.3 Astra 看画面读谱、写 MusicXML,再由脚本独立核对,列出待复核的小节。只支持这一个模型,实测结果见 [docs/astra-results.md](docs/astra-results.md)。
+- **MuseScore 谱**(编辑、和声分析用):由 GPT-6.3 Astra 看画面读谱、写 MusicXML,再由脚本独立核对,列出待复核的小节。只支持这一个模型,实测结果见 [docs/astra-results.md](docs/astra-results.md)。可选再写一份 RomanText 和声分析,由脚本对照谱面拼写。
+
+什么算对、怎么查见 [references/verification.md](references/verification.md),记谱通则见 [references/notation.md](references/notation.md)。
 
 只有演奏画面、没有谱面的视频不支持,实测只能出草稿。
 
@@ -35,6 +37,7 @@ Python 依赖写在脚本里,由 uv 自动安装。核对录音时会另外下�
 uv run --script scripts/extract_lines.py video.mp4 -o out                       # 切行,写到 out/lines/
 uv run --script scripts/make_pdf.py out/lines -o out/score.pdf                  # 排成 PDF
 uv run --script scripts/check_score.py score.musicxml --audio video.mp4 -o review.md   # 核对 MusicXML
+uv run --script scripts/check_analysis.py score.musicxml analysis.rntxt -o analysis-review.md   # 对照和声分析
 ```
 
 ## 其他
