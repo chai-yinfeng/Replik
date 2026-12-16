@@ -13,10 +13,11 @@
 
 列出的是线索,不是判定:和声分析没有唯一正确答案,经过音、变化音、省略三音的写法都会被报出来。
 RomanText 解析失败、小节号或拍号与谱面对不上时直接报错(退出码 1)。
-RomanText 里没写的小节按惯例沿用上一个和弦。
+RomanText 里没写的小节按惯例沿用上一个和弦。谱面音高按 <step>/<alter>/<octave> 取,不看 <accidental>。
 """
 import argparse
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import music21 as m21
@@ -65,7 +66,12 @@ def main():
     a = ap.parse_args()
 
     try:
-        score = m21.converter.parse(a.score, format="musicxml")
+        # 音高按 <step>/<alter>/<octave> 取(MusicXML 规范),去掉 <accidental>,免得 music21 按显示的临时记号改音高
+        root = ET.parse(a.score).getroot()
+        for note in root.iter("note"):
+            for acc in note.findall("accidental"):
+                note.remove(acc)
+        score = m21.converter.parse(ET.tostring(root, encoding="unicode"), format="musicxml")
     except Exception as e:
         sys.exit(f"读不了谱面 {a.score}:{e}")
     try:

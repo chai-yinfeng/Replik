@@ -14,6 +14,7 @@
    D.C./D.S. 不展开,遇到时在结果里注明。
 2. 小节号:是否连续。
 3. 拍数:每小节每声部时值之和是否等于拍号。implicit 小节和没有拍号的小节只列出,不算错。
+   临时记号:写了 <accidental> 的音,显示的升降(sharp/flat/natural/双升/双降)是否与 <alter> 一致。
 4. MuseScore 导入:成功时在谱子旁边写同名 .mscz。
 
 输出 review.md 和同名 .json。没跑成的检查写"未检查"和原因。转写结果缓存在输出目录的 transkun-*.mid。
@@ -225,6 +226,35 @@ def check_numbers(measures, add):
         elif n != prev + 1:
             add(i, "小节号", f"小节号从 {prev} 跳到 {n}")
         prev = n
+
+
+ACC_ALTER = {"sharp": 1, "flat": -1, "natural": 0, "double-sharp": 2, "sharp-sharp": 2, "flat-flat": -2}
+
+
+def check_accidentals(root, add):
+    """写了 <accidental> 的音,显示的临时记号要和 <alter>(发声音高)一致。其他 accidental 值不查。"""
+    for part in root.findall("part"):
+        div = Fraction(1)
+        for i, m in enumerate(part.findall("measure")):
+            pos, last = Fraction(0), Fraction(0)
+            for el in m:
+                if el.tag == "attributes" and el.find("divisions") is not None:
+                    div = num(el.findtext("divisions"))
+                elif el.tag in ("backup", "forward"):
+                    d = num(el.findtext("duration")) / div
+                    pos += d if el.tag == "forward" else -d
+                elif el.tag == "note":
+                    chord, grace = el.find("chord") is not None, el.find("grace") is not None
+                    onset = last if chord else pos
+                    acc, p = el.findtext("accidental"), el.find("pitch")
+                    if p is not None and acc and acc.strip() in ACC_ALTER:
+                        alter = Fraction(p.findtext("alter") or "0")
+                        if alter != ACC_ALTER[acc.strip()]:
+                            add(i, "临时记号", f"第 {fmt_q(onset + 1)} 拍 {p.findtext('step')}{p.findtext('octave')}:"
+                                            f"临时记号 {acc.strip()},alter {fmt_q(alter)}")
+                    if not chord and not grace:
+                        last = pos
+                        pos += num(el.findtext("duration") or "0") / div
 
 
 def check_durations(measures, add):
@@ -647,6 +677,10 @@ def main():
     irregular = check_durations(measures, add)
     done("拍数", before)
 
+    before = len(items)
+    check_accidentals(root, add)
+    done("临时记号", before)
+
     try:
         before = len(items)
         done("MuseScore", before, check_mscore(a.score, a.mscore, add) or "")
@@ -668,7 +702,7 @@ def main():
 
     md = [f"# 待复核:{a.score.name}", ""]
     md += [f"- {k}:{v['status']}" + (f"({v['detail']})" if v["detail"] else "") for k, v in
-           ((k, checks[k]) for k in ("音频", "小节号", "拍数", "MuseScore"))]
+           ((k, checks[k]) for k in ("音频", "小节号", "拍数", "临时记号", "MuseScore"))]
     md += ["", "拍以四分音符计。音频比对有误报,以画面为准;时值写错但总拍数仍对的查不出来。", ""]
     if review:
         md += ["| 小节 | 时间 | 原因 |", "|---|---|---|"]
