@@ -1,17 +1,19 @@
 # Replik
 
-本地扒谱工具,做成一个 agent skill:把曲谱同步视频(画面里逐屏显示印刷谱面)转成 PDF 或可编辑的 MuseScore 谱。仅本人学习使用,不传播产出的谱面。
+Replik 是一个从视频或录音制作钢琴谱的 agent skill，供个人学习使用。输入链接或本地文件，说明需要演奏 PDF、可编辑谱，还是核对已有转写。
 
-名字由来:Replik,复制品;借用 ヨルシカ 专辑《盗作》的概念。
+## 选择输入和产出
 
-## 两种产出
+| 输入 | 处理与产出 |
+|---|---|
+| 逐屏展示完整曲谱的视频 | 默认直接切行排成 A4 PDF，保留原谱的记法。支持整屏切换与上下两行交替更新 |
+| 需要可编辑谱的同步视频 | 模型逐屏读谱写 MusicXML，用音轨交叉检查，再导入 MuseScore、渲染复核 |
+| 只有钢琴演奏或录音 | 实验性初稿。听辨起音与节拍，可结合手部画面和 Transkun，再联合推断时值和声部 |
+| 已有 MusicXML | 按原图或录音复核，报告存疑小节与时间 |
 
-- **PDF**(演奏用,默认):脚本从视频里切出每一行谱,排成 A4。支持整屏切换和半屏交替两种版式。
-- **MuseScore 谱**(编辑、和声分析用):由 GPT-6.3 Astra 看画面读谱、写 MusicXML,再由脚本独立核对,列出待复核的小节。只支持这一个模型,实测结果见 [docs/astra-results.md](docs/astra-results.md)。可选再写一份 RomanText 和声分析,由脚本对照谱面拼写。
+按实际需要使用能读图、听音或分析视频的模型。现有 [Astra 历史实测](docs/astra-results.md) 只覆盖当时的模型与样本。音频匹配率不能衡量谱子是否容易演奏。
 
-什么算对、怎么查见 [references/verification.md](references/verification.md),记谱通则见 [references/notation.md](references/notation.md)。
-
-只有演奏画面、没有谱面的视频不支持,实测只能出草稿。
+流程见 [SKILL.md](SKILL.md)。下载问题见 [排障记录](references/download.md)，记谱见 [通则](references/notation.md) 和 [演奏转谱](references/performance.md)，验收见 [核对标准](references/verification.md)。
 
 ## 安装
 
@@ -22,14 +24,15 @@ git clone https://github.com/chai-yinfeng/Replik.git
 ln -s "$PWD/Replik" <agent 的 skills 目录>/replik
 ```
 
-Codex App、CLI 等能跑 GPT-6.3 Astra 并支持 skill 的地方都可以用。然后把视频链接或文件交给 agent,说明要 PDF 还是 MuseScore 谱。流程见 [SKILL.md](SKILL.md)。
+在支持 skill 的客户端中调用 replik，例如“把这条链接里的钢琴谱拼成 PDF”或“只听这段音频，写出前八小节并标出不确定的地方”。
 
 依赖:
 
 - [uv](https://docs.astral.sh/uv/)、ffmpeg、yt-dlp
+- Poppler（可选，用 pdftoppm 检视页面）
 - MuseScore 4(可选):检查能否导入、生成 .mscz。不在常见位置时用 `--mscore` 或环境变量 `MSCORE` 指定
 
-Python 依赖写在脚本里,由 uv 自动安装。核对录音时会另外下载 Transkun 和 PyTorch。
+独立脚本保留自己的依赖声明。测试和回归共用仓库的 Python 3.13 环境，Transkun 和 PyTorch 单独安装。
 
 ## 单独使用脚本
 
@@ -40,11 +43,32 @@ uv run --script scripts/check_score.py score.musicxml --audio video.mp4 -o revie
 uv run --script scripts/check_analysis.py score.musicxml analysis.rntxt -o analysis-review.md   # 对照和声分析
 ```
 
-## 其他
+## 测试与本地目录
 
-- 路线、现状和未决问题见 [docs/roadmap.md](docs/roadmap.md)。
+在仓库根目录运行。uv 按 uv.lock 创建或复用 .venv，单元测试无需私人曲谱。
+
+```sh
+uv run --locked python -m unittest
+```
+
+[评测工具与 11 首全曲基线](docs/regression.md) 包含 MusicXML 逐小节对照、私有样本复跑和免改判定。
+
+`data/` 只用于本地工作，首次使用按需创建。曲目 ID 对应来源清单的 TOML 表名。
+
+| 路径 | 用途 |
+|---|---|
+| `data/sources.toml` | 每首曲目的标题、原视频 url、可选 alt_urls 和相对 data/ 的 reference 路径 |
+| `data/references/chen-etudes/`、`data/references/animenz/`、`data/references/kapustin/`、`data/references/other/` | 参考谱副本，仅用于核对与评测 |
+| `data/workspace/<曲目 ID>/` | 该曲的下载、切行、转写、渲染和最终交付文件 |
+| `data/benchmarks/visual/`、`data/benchmarks/performance/` | 识谱与演奏转谱的基线、标注和评测记录 |
+
+找谱时先看本地 `data/README.md`（若有）。曲目目录只展示当前选定版的 PDF、MuseScore 和 MusicXML。尚未核完的演奏转写要注明待校订。保留来源、参考谱、人工校订和评测记录。旧候选谱及可再生缓存按用户的清理授权处理。根目录的 `references/` 是 skill 的说明文档。
+
+## 实测与维护
+
+- 已验证范围见 [路线与实测](docs/roadmap.md)，对照方法见 [Animenz 样本](docs/animenz.md)。
 - 早期的 OMR + 音频融合路线已停止,代码、实测记录和调研文档在支线 [`archive/omr-fusion`](https://github.com/chai-yinfeng/Replik/tree/archive/omr-fusion)。
 
-## 版权提示(知情用,不构成法律意见)
+## 数据与使用范围
 
-在售乐谱通常叠了多层权利(原作、编曲、部分法域的版式权)。从视频提取他人在售的编曲谱面属于复制;个人学习使用在多数法域风险较低但各地规定不同(如德国对乐谱私人复制有特别限制),一旦分发风险明显上升。下载视频本身还可能违反平台条款。脚本全部在本地处理;由模型读谱或检查页面时,会把画面(以及可能的音频)交给 OpenAI。工具不内建分享。
+本地验证材料放在 Git 忽略的 `data/`。只处理有权使用的内容，遵守来源平台的使用条件，不对外分发私人谱面。脚本在本机处理文件，使用在线模型时，选取的画面或音频可能发送给模型服务。不要提交媒体、凭据、签名链接或含个人路径的日志。
