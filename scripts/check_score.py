@@ -406,8 +406,9 @@ def transcribe(audio, outdir):
         wav, mid = Path(tmp) / "audio.wav", Path(tmp) / "audio.mid"
         run([ffmpeg, "-nostdin", "-i", audio, "-vn", "-ac", "2", "-ar", "44100", "-c:a", "pcm_s16le", wav], "抽取音频")
         # transkun 的 CLI 依赖 pkg_resources,setuptools 81 起移除了它
+        # Transkun 2.0.1 仍调用 torch.jit.script，使用实测可运行的版本。
         run([uv, "tool", "run", "--python", "3.12", "--from", "transkun==2.0.1", "--with", "setuptools<81",
-             "transkun", wav, mid], "Transkun 转写")
+             "--with", "torch==2.15.0", "transkun", wav, mid], "Transkun 转写")
         if not mid.exists():
             raise NotRun("Transkun 没有输出结果")
         shutil.copyfile(mid, cache)
