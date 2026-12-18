@@ -18,7 +18,7 @@
    在检测与裁切前置白;谱线偏灰(浅色或发虚)的行图再做单调的灰度曲线(gamma),
    把谱线灰度压到接近黑、纯白不变、抗锯齿过渡保留。不二值化、不锐化、不重采样,像素无损嵌入。
 4. A4,全曲一个缩放比例(谱表大小一致),各系统谱线左端对齐,"最左谱外内容到最右墨迹"刚好占满版心宽,
-   右边缘允许不齐;按墨迹边界算间距,每页尽量放满,页内余量均分到间距(有上限),
+   右边缘允许不齐;按墨迹边界算间距,优先常规间距,能减少页数才收紧间距,页内余量均分到间距(有上限),
    最后一页用前面各页的间距,不拉伸;页脚居中页码。
    方向默认自动:竖版下谱表高度(中位数)低于 CFG["landscape_below_mm"] 时整份改用横版,其余规则不变。
 """
@@ -33,7 +33,7 @@ from PIL import Image
 MM = 72 / 25.4
 PAGE_MARGIN = 12 * MM      # 页边距
 FOOTER = 8 * MM            # 页脚区高度(页码)
-GAP_MIN = 5 * MM           # 系统墨迹之间的最小间距
+GAP_MIN = 5 * MM           # 常规系统间距下限
 GAP_MAX = 12 * MM          # 余量均分后间距上限
 TITLE_GAP = 8 * MM         # 标题块与第一个系统的间距
 ATTACH_GAP = 2.5           # 墨迹行间空白 < 2.5 个 staff space 视为相连
@@ -328,26 +328,41 @@ def layout(blocks, title, page_w, page_h):
         b["ink_h"] = (b["ink_bottom"] - b["ink_top"]) * scale
     top0 = PAGE_MARGIN
     avail_bottom = page_h - PAGE_MARGIN - FOOTER
-    pages, y = [], top0
     if title is not None:
         ts = min(scale, W / title["img"].shape[1])
         title["scale"] = ts
         title["ink_h"] = (title["ink_bottom"] - title["ink_top"]) * ts
-        y = top0 + title["ink_h"] + TITLE_GAP
-    page_start = y
-    # 先按最小间距贪心分页
-    groups, g = [], []
-    for b in blocks:
-        need = b["ink_h"] + (GAP_MIN if g else 0)
-        if g and y + need > avail_bottom:
-            groups.append((page_start, g))
-            g, y = [], top0
-            page_start = top0
-            need = b["ink_h"]
-        g.append(b)
-        y += need
-    groups.append((page_start, g))
-    gaps = []
+
+    def paginate(min_gap, title_gap):
+        start = top0 + (title["ink_h"] + title_gap if title is not None else 0)
+        groups = [(start, [])]
+        y = start
+        for block in blocks:
+            row = groups[-1][1]
+            need = block["ink_h"] + (min_gap if row else 0)
+            if row and y + need > avail_bottom:
+                row = []
+                groups.append((top0, row))
+                y, need = top0, block["ink_h"]
+            if y + need > avail_bottom:
+                return None
+            row.append(block)
+            y += need
+        return groups
+
+    groups = paginate(GAP_MIN, TITLE_GAP)
+    if groups is None or len(groups) > 1:
+        compact = paginate(3 * MM, 4 * MM)
+        if compact is None:
+            raise ValueError("单个系统或标题超出版心，请检查裁切和页面方向")
+        if groups is None or len(compact) < len(groups):
+            groups = compact
+    # 末页只有一行时，能容纳就从上一页移一行，保持阅读顺序。
+    if len(groups) > 1 and len(groups[-1][1]) == 1:
+        prev, last = groups[-2][1], groups[-1][1]
+        if len(prev) >= 3 and top0 + prev[-1]["ink_h"] + GAP_MIN + last[0]["ink_h"] <= avail_bottom:
+            last.insert(0, prev.pop())
+    pages, gaps = [], []
     for gi, (start, g) in enumerate(groups):
         total = sum(b["ink_h"] for b in g)
         room = (avail_bottom - start - total) / (len(g) - 1) if len(g) > 1 else GAP_MAX
